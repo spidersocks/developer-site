@@ -32,7 +32,7 @@ export const AMBIENT_TRACKS = [
  * Music peak as a fraction of remote timer (cue) volume.
  * Beeps stay at full timer volume; music must never exceed this ratio.
  */
-export const MUSIC_TO_TIMER_RATIO = 0.3;
+export const MUSIC_TO_TIMER_RATIO = 0.15;
 /** @deprecated Use MUSIC_TO_TIMER_RATIO — kept for older call sites. */
 export const MUSIC_BASE_GAIN = MUSIC_TO_TIMER_RATIO;
 /** Brief duck while Mixkit timer cue peaks (so beeps stay clear). */
