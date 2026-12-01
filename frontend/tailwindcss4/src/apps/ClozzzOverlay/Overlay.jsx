@@ -9,8 +9,10 @@ import {
 } from "./routines.js";
 import {
   createAmbientPlaylist,
-  MUSIC_BASE_GAIN,
   MUSIC_CUE_DUCK,
+  MUSIC_SCHEDULE_AHEAD_SEC,
+  MUSIC_SCOPE_ROUTINE,
+  MUSIC_TO_TIMER_RATIO,
   musicWantedForStatus,
 } from "./ambientMusic.js";
 import {
@@ -1064,9 +1066,21 @@ function useSegmentEndCue(live, remainingSec) {
 
 /**
  * Shuffled ambient playlist for OBS. Respects routine music prefs + remote mute/volume.
- * Light duck while the Mixkit cue window is active so beeps stay clear.
+ * Preload+decode during countdown/idle; schedule start on AudioContext.currentTime
+ * aligned to the exercise (or countdown) phase transition. Music peak tracks remote
+ * timer volume at MUSIC_TO_TIMER_RATIO; light duck under the Mixkit cue window.
+ *
+ * @param {object | null} live
+ * @param {number} remainingSec  Exercise/break remaining (Infinity when N/A).
+ * @param {object | null} session
+ * @param {{
+ *   inCountdown?: boolean,
+ *   countdownRemainingSec?: number,
+ *   countdownHeld?: boolean,
+ *   paused?: boolean,
+ * }} [phase]
  */
-function useAmbientMusic(live, remainingSec, session) {
+function useAmbientMusic(live, remainingSec, session, phase = {}) {
   const playerRef = useRef(null);
 
   useEffect(() => {
@@ -1092,13 +1106,21 @@ function useAmbientMusic(live, remainingSec, session) {
     const muted = Boolean(live?.cueMuted);
     const cueVol =
       typeof live?.cueVolume === "number" ? live.cueVolume : 0.75;
-    const volScale = Math.max(0, Math.min(1, Number.isFinite(cueVol) ? cueVol : 0.75));
+    const timerVol = Math.max(
+      0,
+      Math.min(1, Number.isFinite(cueVol) ? cueVol : 0.75)
+    );
+    // Beeps use full timerVol; music never exceeds this fixed fraction.
+    const musicPeak = timerVol * MUSIC_TO_TIMER_RATIO;
     const status = live?.status;
+    // Break-held = paused mid-break (status still "break", no breakStartedAtMs).
+    const breakHeld =
+      status === "break" && live?.breakStartedAtMs == null;
+    const livePaused =
+      status === "paused" || breakHeld || Boolean(phase?.paused);
+    const inScope = musicWantedForStatus(status, scope);
     const wanted =
-      musicOn &&
-      !muted &&
-      volScale > 0 &&
-      musicWantedForStatus(status, scope);
+      musicOn && !muted && timerVol > 0 && inScope;
 
     const timerSounds =
       live?.timerSoundsEnabled === undefined
@@ -1108,17 +1130,73 @@ function useAmbientMusic(live, remainingSec, session) {
     const inCueWindow =
       timerSounds &&
       !muted &&
+      !livePaused &&
       Number.isFinite(rem) &&
       rem > 0 &&
       rem <= SEGMENT_END_CUE_SEC + CUE_SCHEDULE_AHEAD_SEC &&
       (status === "running" || status === "break");
 
-    player.setVolume(MUSIC_BASE_GAIN * volScale);
+    player.setVolume(muted ? 0 : musicPeak);
     player.setDuck(inCueWindow ? MUSIC_CUE_DUCK : 1);
-    player.setActive(wanted);
-    if (wanted) player.resume();
+
+    // Decode ahead while idle/countdown so the first frame is not delayed.
+    if (musicOn && !muted && timerVol > 0) {
+      player.warm();
+    }
+
+    const countdownRem = Number(phase?.countdownRemainingSec);
+    const inCountdown = Boolean(phase?.inCountdown);
+    const countdownHeld = Boolean(phase?.countdownHeld);
+    const routineScope = scope === MUSIC_SCOPE_ROUTINE;
+
+    // Routine scope: schedule on the audio clock for the countdown→running edge
+    // so music begins with the first exercise — not after poll/play lag.
+    if (
+      musicOn &&
+      !muted &&
+      timerVol > 0 &&
+      !livePaused &&
+      routineScope &&
+      inCountdown &&
+      !countdownHeld &&
+      Number.isFinite(countdownRem)
+    ) {
+      if (countdownRem <= 0) {
+        player.scheduleStart(player.currentTime());
+      } else if (countdownRem <= MUSIC_SCHEDULE_AHEAD_SEC) {
+        player.scheduleStart(player.currentTime() + countdownRem);
+      }
+    }
+
+    if (wanted && livePaused) {
+      // Pause first so setActive cannot blip a start; resumeTransport on unpause.
+      player.pause();
+      player.setActive(true);
+    } else if (wanted) {
+      player.setActive(true);
+      if (player.isTransportPaused()) {
+        player.resumeTransport();
+      } else {
+        player.resume();
+      }
+    } else if (
+      !(
+        musicOn &&
+        !muted &&
+        !livePaused &&
+        routineScope &&
+        inCountdown &&
+        !countdownHeld &&
+        Number.isFinite(countdownRem) &&
+        countdownRem <= MUSIC_SCHEDULE_AHEAD_SEC
+      )
+    ) {
+      // Keep a soon-to-fire routine schedule armed; otherwise stop.
+      player.setActive(false);
+    }
   }, [
     live?.status,
+    live?.breakStartedAtMs,
     live?.musicEnabled,
     live?.musicScope,
     live?.cueMuted,
@@ -1127,6 +1205,10 @@ function useAmbientMusic(live, remainingSec, session) {
     session?.musicEnabled,
     session?.musicScope,
     remainingSec,
+    phase?.inCountdown,
+    phase?.countdownRemainingSec,
+    phase?.countdownHeld,
+    phase?.paused,
   ]);
 }
 
@@ -1201,7 +1283,14 @@ function RunningOverlay({ session, sessionKey }) {
   useAmbientMusic(
     live,
     inCountdown || inStreamEnded || done ? Infinity : remainingSec,
-    session
+    session,
+    {
+      inCountdown,
+      countdownRemainingSec: inCountdown ? remainingSec : null,
+      countdownHeld: Boolean(derived.countdownHeld),
+      // Projected pause (exercise paused + break-held) — same frame as clock.
+      paused: Boolean(derived.paused),
+    }
   );
 
   if (inCountdown) {

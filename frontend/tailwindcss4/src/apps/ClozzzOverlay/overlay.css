@@ -1198,7 +1198,8 @@ html.clozzz-stage-remote #root {
 
 /*
  * OBS Custom Browser Dock (~300–400px square / short viewport):
- * compact density, wrap/stack, all controls visible + clickable without scroll.
+ * compact density + wrap/stack. Prefer scroll over clipping when controls
+ * cannot fit (~360 dock) so every control stays reachable.
  * Tall phone remotes keep oversized touch targets above.
  */
 @media (max-height: 480px) and (max-width: 560px) {
@@ -1208,7 +1209,8 @@ html.clozzz-stage-remote #root {
     height: 100% !important;
     min-height: 100% !important;
     max-height: 100% !important;
-    overflow: hidden !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
   }
 
   .clozzz-remote {
@@ -1221,15 +1223,17 @@ html.clozzz-stage-remote #root {
       calc(0.35rem + var(--remote-safe-bottom))
       calc(0.4rem + var(--remote-safe-left));
     gap: 0.35rem;
-    overflow: hidden;
-    overscroll-behavior: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .clozzz-remote__panel {
     gap: 0.3rem;
-    flex: 1;
+    flex: 1 1 auto;
     min-height: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .clozzz-remote__pull {
@@ -1237,16 +1241,16 @@ html.clozzz-stage-remote #root {
   }
 
   .clozzz-remote__viewport {
-    flex: 1;
+    flex: 1 1 auto;
     min-height: 0;
     margin: 0;
     padding: 0;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .clozzz-remote__stage {
-    min-height: 0;
-    height: 100%;
+    height: auto;
+    min-height: 100%;
     gap: 0.3rem;
   }
 
@@ -1254,7 +1258,15 @@ html.clozzz-stage-remote #root {
     gap: 0.3rem;
     padding: 0;
     inset: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Inactive swipe cards stay out of the scroll layout in cramped docks. */
+  .clozzz-remote__card:not(.is-active) {
+    visibility: hidden;
+    pointer-events: none;
   }
 
   .clozzz-remote__eyebrow {
@@ -1297,8 +1309,8 @@ html.clozzz-stage-remote #root {
   .clozzz-remote__pad {
     gap: 0.35rem;
     margin-top: 0.15rem;
-    flex: 1;
-    min-height: 0;
+    flex: 0 0 auto;
+    min-height: auto;
     justify-content: flex-start;
   }
 
