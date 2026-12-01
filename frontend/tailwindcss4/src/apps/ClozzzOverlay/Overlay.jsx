@@ -4,14 +4,12 @@ import {
   findSessionIn,
   formatDuration,
   normalizeCatalog,
-  normalizeMusicScope,
   sessionTotalSec,
 } from "./routines.js";
 import {
   createAmbientPlaylist,
   MUSIC_CUE_DUCK,
   MUSIC_SCHEDULE_AHEAD_SEC,
-  MUSIC_SCOPE_ROUTINE,
   MUSIC_TO_TIMER_RATIO,
   musicWantedForStatus,
 } from "./ambientMusic.js";
@@ -1065,11 +1063,11 @@ function useSegmentEndCue(live, remainingSec) {
 }
 
 /**
- * Shuffled ambient playlist for OBS. Respects routine music prefs + remote mute/volume.
+ * Shuffled ambient playlist for OBS. Respects music on/off + remote mute/volume.
  * Preload+decode during countdown/idle; schedule start on AudioContext.currentTime
- * aligned to the countdown-end → logo-wait transition (routine scope), or play
- * through countdown itself (whole-session scope). Music peak tracks remote timer
- * volume at MUSIC_TO_TIMER_RATIO; light duck under the Mixkit cue window.
+ * aligned to the countdown-end → logo-wait transition (fixed — no editor scope).
+ * Music peak tracks remote timer volume at MUSIC_TO_TIMER_RATIO; light duck under
+ * the Mixkit cue window.
  *
  * @param {object | null} live
  * @param {number} remainingSec  Exercise/break remaining (Infinity when N/A).
@@ -1101,9 +1099,6 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
       live?.musicEnabled !== undefined
         ? Boolean(live.musicEnabled)
         : Boolean(session?.musicEnabled);
-    const scope = normalizeMusicScope(
-      live?.musicScope ?? session?.musicScope
-    );
     const muted = Boolean(live?.cueMuted);
     const cueVol =
       typeof live?.cueVolume === "number" ? live.cueVolume : 0.75;
@@ -1120,7 +1115,8 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
       status === "break" && live?.breakStartedAtMs == null;
     const livePaused =
       status === "paused" || breakHeld || Boolean(phase?.paused);
-    const inScope = musicWantedForStatus(status, scope, { introConsumed });
+    // Always countdown-end start (CSS-46); musicScope from API is ignored.
+    const inScope = musicWantedForStatus(status, { introConsumed });
     const wanted =
       musicOn && !muted && timerVol > 0 && inScope;
 
@@ -1149,16 +1145,14 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     const countdownRem = Number(phase?.countdownRemainingSec);
     const inCountdown = Boolean(phase?.inCountdown);
     const countdownHeld = Boolean(phase?.countdownHeld);
-    const routineScope = scope === MUSIC_SCOPE_ROUTINE;
 
-    // Routine scope: schedule on the audio clock for countdown→logo-wait so
-    // music begins on the dot at countdown end/skip — before Start routine.
+    // Schedule on the audio clock for countdown→logo-wait so music begins on
+    // the dot at countdown end/skip — before Start routine.
     if (
       musicOn &&
       !muted &&
       timerVol > 0 &&
       !livePaused &&
-      routineScope &&
       inCountdown &&
       !countdownHeld &&
       Number.isFinite(countdownRem)
@@ -1186,14 +1180,13 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
         musicOn &&
         !muted &&
         !livePaused &&
-        routineScope &&
         inCountdown &&
         !countdownHeld &&
         Number.isFinite(countdownRem) &&
         countdownRem <= MUSIC_SCHEDULE_AHEAD_SEC
       )
     ) {
-      // Keep a soon-to-fire routine schedule armed; otherwise stop.
+      // Keep a soon-to-fire countdown-end schedule armed; otherwise stop.
       player.setActive(false);
     }
   }, [
@@ -1201,12 +1194,10 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     live?.introConsumed,
     live?.breakStartedAtMs,
     live?.musicEnabled,
-    live?.musicScope,
     live?.cueMuted,
     live?.cueVolume,
     live?.timerSoundsEnabled,
     session?.musicEnabled,
-    session?.musicScope,
     remainingSec,
     phase?.inCountdown,
     phase?.countdownRemainingSec,
@@ -1538,7 +1529,6 @@ function OpenDisplayApp() {
         ? true
         : Boolean(routine.timerSoundsEnabled),
     musicEnabled: Boolean(routine.musicEnabled),
-    musicScope: normalizeMusicScope(routine.musicScope),
     segments: routine.segments || [],
   };
 

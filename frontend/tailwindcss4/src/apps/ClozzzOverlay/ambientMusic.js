@@ -4,13 +4,11 @@
  *
  * Web Audio path: preload+decode ahead (countdown/idle), schedule BufferSource
  * on AudioContext.currentTime (same spirit as Mixkit cue look-ahead) so the
- * first audible frame lands on the phase transition — not after HTMLAudio
- * play()/decode lag. Context stays warm via silent keep-alive.
+ * first audible frame lands on countdown end — not after HTMLAudio play()/decode
+ * lag. Context stays warm via silent keep-alive.
  *
- * Scope:
- * - routine: audible from countdown end/skip onward (logo-only wait + exercises
- *   + breaks). Not during the ticking countdown itself.
- * - session (whole): also during countdown, plus stream_ended.
+ * Audible from countdown end/skip onward (logo-only wait + exercises + breaks).
+ * Not during the ticking countdown itself. musicScope API field is unused.
  */
 
 import {
@@ -19,6 +17,7 @@ import {
   normalizeMusicScope,
 } from "./routines.js";
 
+/** @deprecated Scope UI removed; playback always uses countdown-end start. */
 export { MUSIC_SCOPE_ROUTINE, MUSIC_SCOPE_SESSION, normalizeMusicScope };
 
 export const AMBIENT_TRACKS = [
@@ -51,33 +50,26 @@ export const MUSIC_SCHEDULE_AHEAD_SEC = 1.25;
 const HANDOFF_LEAD_SEC = 0.04;
 
 /**
- * Whether ambient music should be audible for this live status + scope.
+ * Whether ambient music should be audible for this live status.
+ * Fixed countdown-end start: logo wait + exercises + breaks (not ticking
+ * countdown, not stream_ended).
  *
  * Post-countdown logo-only (waiting for Start) is status "idle" with
- * introConsumed=true — in-scope for both routine and session so music can
- * underscore the host intro before exercises begin.
+ * introConsumed=true.
  *
  * @param {string | undefined} status
- * @param {"routine" | "session"} scope
  * @param {{ introConsumed?: boolean }} [opts]
  */
-export function musicWantedForStatus(status, scope, opts = {}) {
+export function musicWantedForStatus(status, opts = {}) {
   const s = String(status || "");
   // Countdown end/skip → idle + introConsumed (logo-only until Start).
   const postCountdownWait = s === "idle" && Boolean(opts.introConsumed);
-  // Exercises, breaks, and the post-countdown wait (pause still in-scope).
-  const fromCountdownEnd =
+  return (
     postCountdownWait ||
     s === "running" ||
     s === "paused" ||
-    s === "break";
-
-  if (scope === MUSIC_SCOPE_SESSION) {
-    // Whole session: ticking countdown + from countdown-end onward + ended.
-    return s === "countdown" || fromCountdownEnd || s === "stream_ended";
-  }
-  // Routine only: countdown-end → wait + routine (not during ticking countdown).
-  return fromCountdownEnd;
+    s === "break"
+  );
 }
 
 /** Fisher–Yates shuffle into a new array. */

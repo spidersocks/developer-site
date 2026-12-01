@@ -26,7 +26,7 @@ export const SPACE_OPTIONS = ["Floor mat", "Bed", "Others"];
  *   breakSec?: number,
  *   timerSoundsEnabled?: boolean,
  *   musicEnabled?: boolean,
- *   musicScope?: "routine" | "session",
+ *   musicScope?: "routine" | "session", // unused; defaulted for API compat
  *   segments: Segment[]
  * }} Session
  */
@@ -41,12 +41,17 @@ export const DEFAULT_STREAM_ENDED_SEC = STREAM_ENDED_SOFT_CAP_SEC;
 export const DEFAULT_EXERCISE_DURATION_SEC = 60;
 /** Customary rest between exercises. */
 export const DEFAULT_BREAK_SEC = 10;
-/** Ambient music scope when musicEnabled. */
+/**
+ * Ambient musicScope API field — unused by playback (always countdown-end).
+ * Kept defaulted for backend round-trip compat.
+ */
 export const MUSIC_SCOPE_ROUTINE = "routine";
+/** @deprecated Whole-session scope removed from editor; ignored by playback. */
 export const MUSIC_SCOPE_SESSION = "session";
 
 /** @param {unknown} scope */
 export function normalizeMusicScope(scope) {
+  // Always default to routine; session values are ignored by overlay playback.
   return scope === MUSIC_SCOPE_SESSION
     ? MUSIC_SCOPE_SESSION
     : MUSIC_SCOPE_ROUTINE;
@@ -370,11 +375,7 @@ export function blankRoutine(existing = [], overrides = {}) {
       overrides.musicEnabled !== undefined
         ? Boolean(overrides.musicEnabled)
         : true,
-    musicScope: normalizeMusicScope(
-      overrides.musicScope !== undefined
-        ? overrides.musicScope
-        : MUSIC_SCOPE_ROUTINE
-    ),
+    musicScope: MUSIC_SCOPE_ROUTINE,
     segments: overrides.segments || [
       {
         id: newId("seg"),
@@ -401,7 +402,8 @@ export function toServerRoutine(routine) {
         ? true
         : Boolean(rest.timerSoundsEnabled),
     musicEnabled: Boolean(rest.musicEnabled),
-    musicScope: normalizeMusicScope(rest.musicScope),
+    // Unused by playback; always persist the countdown-end default.
+    musicScope: MUSIC_SCOPE_ROUTINE,
   };
 }
 
@@ -473,12 +475,5 @@ export function assertSoundFieldsPersisted(sent, catalog) {
       "Music toggle did not persist. Redeploy unified-backend, then save again."
     );
   }
-  if (
-    sent.musicEnabled &&
-    normalizeMusicScope(got.musicScope) !== normalizeMusicScope(sent.musicScope)
-  ) {
-    throw new Error(
-      "Music scope did not persist. Redeploy unified-backend, then save again."
-    );
-  }
+  // musicScope is unused by playback; do not assert round-trip.
 }
