@@ -746,7 +746,9 @@ function EditRoutineModal({
                             patchDraft({ musicScope: MUSIC_SCOPE_ROUTINE })
                           }
                         />
-                        <span>During routine only</span>
+                        <span>
+                          After countdown (intro wait + routine)
+                        </span>
                       </label>
                       <label className="ce-music-scope__option">
                         <input
@@ -761,7 +763,9 @@ function EditRoutineModal({
                             patchDraft({ musicScope: MUSIC_SCOPE_SESSION })
                           }
                         />
-                        <span>Whole session (countdown + routine + ended)</span>
+                        <span>
+                          Whole session (countdown + wait + routine + ended)
+                        </span>
                       </label>
                     </div>
                   </div>

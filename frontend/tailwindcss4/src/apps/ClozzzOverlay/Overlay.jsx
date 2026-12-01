@@ -1067,8 +1067,9 @@ function useSegmentEndCue(live, remainingSec) {
 /**
  * Shuffled ambient playlist for OBS. Respects routine music prefs + remote mute/volume.
  * Preload+decode during countdown/idle; schedule start on AudioContext.currentTime
- * aligned to the exercise (or countdown) phase transition. Music peak tracks remote
- * timer volume at MUSIC_TO_TIMER_RATIO; light duck under the Mixkit cue window.
+ * aligned to the countdown-end → logo-wait transition (routine scope), or play
+ * through countdown itself (whole-session scope). Music peak tracks remote timer
+ * volume at MUSIC_TO_TIMER_RATIO; light duck under the Mixkit cue window.
  *
  * @param {object | null} live
  * @param {number} remainingSec  Exercise/break remaining (Infinity when N/A).
@@ -1113,12 +1114,13 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     // Beeps use full timerVol; music never exceeds this fixed fraction.
     const musicPeak = timerVol * MUSIC_TO_TIMER_RATIO;
     const status = live?.status;
+    const introConsumed = Boolean(live?.introConsumed);
     // Break-held = paused mid-break (status still "break", no breakStartedAtMs).
     const breakHeld =
       status === "break" && live?.breakStartedAtMs == null;
     const livePaused =
       status === "paused" || breakHeld || Boolean(phase?.paused);
-    const inScope = musicWantedForStatus(status, scope);
+    const inScope = musicWantedForStatus(status, scope, { introConsumed });
     const wanted =
       musicOn && !muted && timerVol > 0 && inScope;
 
@@ -1149,8 +1151,8 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     const countdownHeld = Boolean(phase?.countdownHeld);
     const routineScope = scope === MUSIC_SCOPE_ROUTINE;
 
-    // Routine scope: schedule on the audio clock for the countdown→running edge
-    // so music begins with the first exercise — not after poll/play lag.
+    // Routine scope: schedule on the audio clock for countdown→logo-wait so
+    // music begins on the dot at countdown end/skip — before Start routine.
     if (
       musicOn &&
       !muted &&
@@ -1196,6 +1198,7 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     }
   }, [
     live?.status,
+    live?.introConsumed,
     live?.breakStartedAtMs,
     live?.musicEnabled,
     live?.musicScope,
