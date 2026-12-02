@@ -1010,6 +1010,7 @@ html.clozzz-stage-remote #root {
 .clozzz-remote__head {
   text-align: center;
   margin: 0.15rem 0 0.35rem;
+  padding-inline: 3.35rem;
 }
 
 .clozzz-remote__title {
@@ -1302,25 +1303,199 @@ html.clozzz-stage-remote #root {
   color: var(--clozzz-cream-faint);
 }
 
-.clozzz-remote__btn--power {
-  min-height: 3.85rem;
-  font-size: 1.1rem;
-  font-weight: 650;
-  background: rgba(196, 75, 79, 0.12);
-  border-color: rgba(196, 75, 79, 0.38);
-  color: #f3c4c6;
+.clozzz-remote__power-wrap {
+  position: fixed;
+  top: calc(1.05rem + var(--remote-safe-top));
+  right: calc(1rem + var(--remote-safe-right));
+  z-index: 30;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
 }
 
-.clozzz-remote__btn--power:hover:not(:disabled) {
-  background: rgba(196, 75, 79, 0.22);
-  border-color: rgba(240, 138, 106, 0.6);
+.clozzz-remote__power-btn {
+  --power-size: 3rem;
+  pointer-events: auto;
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--power-size);
+  min-width: var(--power-size);
+  max-width: calc(
+    100vw - 2rem - var(--remote-safe-left) - var(--remote-safe-right)
+  );
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(228, 201, 137, 0.42);
+  background: radial-gradient(
+    circle at 35% 24%,
+    rgba(62, 50, 108, 0.96),
+    rgba(20, 14, 42, 0.98) 74%
+  );
+  color: var(--clozzz-cream);
+  font: inherit;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(10, 7, 22, 0.72),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.2s ease,
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    padding 0.18s ease;
 }
 
-.clozzz-remote__btn--power.is-armed {
-  background: rgba(196, 75, 79, 0.42);
-  border-color: rgba(240, 138, 106, 0.9);
-  color: #fff3f2;
-  box-shadow: 0 0 0 2px rgba(240, 138, 106, 0.25);
+.clozzz-remote__power-btn:active:not(:disabled) {
+  transform: scale(0.94);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.55),
+    inset 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+.clozzz-remote__power-btn:focus-visible {
+  outline: 2px solid var(--clozzz-gold);
+  outline-offset: 3px;
+}
+
+.clozzz-remote__power-btn:disabled {
+  opacity: 0.48;
+  cursor: wait;
+}
+
+.clozzz-remote__power-btn.is-on {
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.52),
+    0 0 14px rgba(228, 201, 137, 0.16),
+    0 0 0 1px rgba(10, 7, 22, 0.72),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.48);
+}
+
+.clozzz-remote__power-btn.is-on .clozzz-remote__power-icon {
+  filter: drop-shadow(0 0 5px rgba(228, 201, 137, 0.42));
+}
+
+.clozzz-remote__power-btn.is-on:hover:not(:disabled) {
+  border-color: rgba(240, 138, 106, 0.72);
+  background: radial-gradient(
+    circle at 35% 24%,
+    rgba(96, 38, 56, 0.96),
+    rgba(36, 14, 28, 0.98) 74%
+  );
+  color: #ffe0da;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.55),
+    0 0 14px rgba(240, 138, 106, 0.22),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.48);
+}
+
+.clozzz-remote__power-btn.is-armed {
+  padding-left: 1rem;
+  background: linear-gradient(
+    160deg,
+    rgba(196, 58, 66, 0.96),
+    rgba(132, 30, 40, 0.98)
+  );
+  border-color: rgba(255, 178, 162, 0.88);
+  color: #fff6f5;
+  box-shadow:
+    0 0 0 3px rgba(240, 110, 96, 0.28),
+    0 10px 26px rgba(0, 0, 0, 0.56),
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    inset 0 -2px 5px rgba(72, 10, 18, 0.45);
+  animation: clozzz-power-armed-pulse 1.8s ease-in-out infinite;
+}
+
+.clozzz-remote__power-btn.is-off {
+  background: radial-gradient(
+    circle at 35% 24%,
+    rgba(28, 22, 50, 0.94),
+    rgba(13, 9, 26, 0.98) 74%
+  );
+  border-color: rgba(243, 234, 215, 0.18);
+  color: rgba(243, 234, 215, 0.5);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.42),
+    inset 0 2px 5px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.clozzz-remote__power-btn.is-off:hover:not(:disabled) {
+  border-color: rgba(228, 201, 137, 0.55);
+  color: var(--clozzz-gold);
+}
+
+.clozzz-remote__power-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--power-size) - 3px);
+  height: calc(var(--power-size) - 3px);
+  flex-shrink: 0;
+}
+
+.clozzz-remote__power-icon {
+  width: 1.35rem;
+  height: 1.35rem;
+  display: block;
+}
+
+.clozzz-remote__power-prompt {
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  line-height: 1;
+  margin-right: -0.15rem;
+}
+
+@keyframes clozzz-power-armed-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(240, 110, 96, 0.28),
+      0 10px 26px rgba(0, 0, 0, 0.56),
+      inset 0 1px 1px rgba(255, 255, 255, 0.24),
+      inset 0 -2px 5px rgba(72, 10, 18, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 5px rgba(240, 110, 96, 0.42),
+      0 10px 26px rgba(0, 0, 0, 0.56),
+      inset 0 1px 1px rgba(255, 255, 255, 0.28),
+      inset 0 -2px 5px rgba(72, 10, 18, 0.45);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clozzz-remote__power-btn.is-armed {
+    animation: none;
+  }
+}
+
+.clozzz-remote__btn--power-on {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  width: 100%;
+}
+
+.clozzz-remote__power-on-icon {
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
 }
 
 .clozzz-remote__power-status {
@@ -1488,6 +1663,33 @@ html.clozzz-stage-remote #root {
 
   .clozzz-remote__head {
     margin: 0.05rem 0 0.2rem;
+    padding-inline: 2.35rem;
+  }
+
+  .clozzz-remote__power-wrap {
+    top: calc(0.32rem + var(--remote-safe-top));
+    right: calc(0.38rem + var(--remote-safe-right));
+  }
+
+  .clozzz-remote__power-btn {
+    --power-size: 2rem;
+    max-width: calc(
+      100vw - 0.76rem - var(--remote-safe-left) - var(--remote-safe-right)
+    );
+  }
+
+  .clozzz-remote__power-btn.is-armed {
+    padding-left: 0.7rem;
+  }
+
+  .clozzz-remote__power-icon {
+    width: 1.02rem;
+    height: 1.02rem;
+  }
+
+  .clozzz-remote__power-prompt {
+    font-size: 0.72rem;
+    margin-right: -0.1rem;
   }
 
   .clozzz-remote__title {
@@ -1630,10 +1832,13 @@ html.clozzz-stage-remote #root {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
   }
 
-  .clozzz-remote__btn--ghost,
-  .clozzz-remote__btn--power {
+  .clozzz-remote__btn--ghost {
     min-height: 1.85rem;
     font-size: 0.75rem;
+  }
+
+  .clozzz-remote__btn--power-on {
+    gap: 0.4rem;
   }
 
   .clozzz-remote__power-status {
@@ -1831,6 +2036,29 @@ html.clozzz-stage-remote #root {
 
   .clozzz-remote__head {
     text-align: center;
+    padding-inline: 3.5rem;
+  }
+
+  .clozzz-remote__power-wrap {
+    top: calc(1.45rem + var(--remote-safe-top));
+    right: calc(1.5rem + var(--remote-safe-right));
+  }
+
+  .clozzz-remote__power-btn {
+    --power-size: 2.75rem;
+  }
+
+  .clozzz-remote__power-btn.is-armed {
+    padding-left: 0.95rem;
+  }
+
+  .clozzz-remote__power-icon {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .clozzz-remote__power-prompt {
+    font-size: 0.88rem;
   }
 
   .clozzz-remote__title {
@@ -1876,8 +2104,7 @@ html.clozzz-stage-remote #root {
     font-size: 1.35rem;
   }
 
-  .clozzz-remote__btn--ghost,
-  .clozzz-remote__btn--power {
+  .clozzz-remote__btn--ghost {
     min-height: 3rem;
     font-size: 1rem;
   }

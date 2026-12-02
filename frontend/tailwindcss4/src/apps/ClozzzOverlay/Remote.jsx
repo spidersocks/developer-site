@@ -197,6 +197,24 @@ function VolumeMutedIcon() {
   );
 }
 
+function PowerIcon({ className = "clozzz-remote__power-icon" }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3.5v8" />
+      <path d="M16.85 7.61a7.25 7.25 0 1 1-9.7 0" />
+    </svg>
+  );
+}
+
 /**
  * Embla center-scale tween:
  * t = clamp(1 - abs(offset) * factor, 0, 1)
@@ -718,6 +736,28 @@ export default function Remote({
     disarmPowerConfirm();
   }, [sessionKey, poweredOff, disarmPowerConfirm]);
 
+  useEffect(() => {
+    if (!powerConfirmArmed) return undefined;
+    const onPointerDown = (e) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest(".clozzz-remote__power-wrap")
+      ) {
+        return;
+      }
+      disarmPowerConfirm();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") disarmPowerConfirm();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [powerConfirmArmed, disarmPowerConfirm]);
+
   const applyChannel = useCallback(
     (id) => {
       if (!id || id === sessionKey) return;
@@ -812,11 +852,11 @@ export default function Remote({
     if (refreshing || pendingDelta.current != null) return;
     const t = e.touches?.[0];
     if (!t) return;
-    // Volume slider / mute must never start a channel swipe or pull-refresh.
+    // Volume slider / mute and power button must never start a channel swipe or pull-refresh.
     const target = e.target;
     if (
       target instanceof Element &&
-      target.closest(".clozzz-remote__volume")
+      target.closest(".clozzz-remote__volume, .clozzz-remote__power-wrap")
     ) {
       gesture.current = "ignore";
       pullingRef.current = false;
@@ -991,7 +1031,11 @@ export default function Remote({
     }
   };
 
-  const onPowerOffClick = () => {
+  const onPowerClick = () => {
+    if (poweredOff) {
+      togglePower(false);
+      return;
+    }
     if (powerConfirmArmed) {
       togglePower(true);
     } else {
@@ -1126,7 +1170,9 @@ export default function Remote({
     if (poweredOff) {
       return (
         <div
-          className={`clozzz-remote__pad${off ? " clozzz-remote__pad--peer" : ""}`}
+          className={`clozzz-remote__pad clozzz-remote__pad--powered-off${
+            off ? " clozzz-remote__pad--peer" : ""
+          }`}
           aria-hidden={off || undefined}
         >
           <p className="clozzz-remote__power-status" role="status">
@@ -1134,17 +1180,19 @@ export default function Remote({
           </p>
           <button
             type="button"
-            className="clozzz-remote__btn clozzz-remote__btn--primary"
+            className="clozzz-remote__btn clozzz-remote__btn--primary clozzz-remote__btn--power-on"
             disabled={off || isBusy("power")}
             onClick={() => togglePower(false)}
             tabIndex={off ? -1 : undefined}
           >
-            Power on overlay
+            <PowerIcon className="clozzz-remote__power-on-icon" />
+            <span>Power on overlay</span>
           </button>
         </div>
       );
     }
 
+    const showPausedOverlayTools = status === "paused" || breakPaused;
     const canTriggerStreamEnded =
       !inCountdown &&
       !inStreamEnded &&
@@ -1152,6 +1200,7 @@ export default function Remote({
       status !== "done" &&
       status !== "running" &&
       !(inBreak && !breakPaused);
+    const hasOverlaySection = showPausedOverlayTools || canTriggerStreamEnded;
 
     return (
       <div
@@ -1327,63 +1376,53 @@ export default function Remote({
           </label>
         </div>
 
-        <p className="clozzz-remote__section">Overlay</p>
-        {/* Hide/Show + Reset only while paused — avoids accidental taps mid-run. */}
-        {status === "paused" || breakPaused ? (
+        {hasOverlaySection ? (
           <>
-            <button
-              type="button"
-              className="clozzz-remote__btn"
-              disabled={
-                off ||
-                noLive ||
-                isBusy(chromeVisible ? "hide_chrome" : "show_chrome")
-              }
-              onClick={() =>
-                send(chromeVisible ? "hide_chrome" : "show_chrome")
-              }
-              tabIndex={off ? -1 : undefined}
-            >
-              {chromeVisible
-                ? "Hide exercise & timer"
-                : "Show exercise & timer"}
-            </button>
-            <button
-              type="button"
-              className="clozzz-remote__btn clozzz-remote__btn--ghost"
-              disabled={off || noLive || isBusy("restart")}
-              onClick={() => send("restart")}
-              tabIndex={off ? -1 : undefined}
-            >
-              Reset to start
-            </button>
+            <p className="clozzz-remote__section">Overlay</p>
+            {/* Hide/Show + Reset only while paused — avoids accidental taps mid-run. */}
+            {showPausedOverlayTools ? (
+              <>
+                <button
+                  type="button"
+                  className="clozzz-remote__btn"
+                  disabled={
+                    off ||
+                    noLive ||
+                    isBusy(chromeVisible ? "hide_chrome" : "show_chrome")
+                  }
+                  onClick={() =>
+                    send(chromeVisible ? "hide_chrome" : "show_chrome")
+                  }
+                  tabIndex={off ? -1 : undefined}
+                >
+                  {chromeVisible
+                    ? "Hide exercise & timer"
+                    : "Show exercise & timer"}
+                </button>
+                <button
+                  type="button"
+                  className="clozzz-remote__btn clozzz-remote__btn--ghost"
+                  disabled={off || noLive || isBusy("restart")}
+                  onClick={() => send("restart")}
+                  tabIndex={off ? -1 : undefined}
+                >
+                  Reset to start
+                </button>
+              </>
+            ) : null}
+            {canTriggerStreamEnded ? (
+              <button
+                type="button"
+                className="clozzz-remote__btn clozzz-remote__btn--ghost"
+                disabled={off || noLive || isBusy("start_stream_ended")}
+                onClick={() => send("start_stream_ended")}
+                tabIndex={off ? -1 : undefined}
+              >
+                Start end-of-stream
+              </button>
+            ) : null}
           </>
         ) : null}
-        {canTriggerStreamEnded ? (
-          <button
-            type="button"
-            className="clozzz-remote__btn clozzz-remote__btn--ghost"
-            disabled={off || noLive || isBusy("start_stream_ended")}
-            onClick={() => send("start_stream_ended")}
-            tabIndex={off ? -1 : undefined}
-          >
-            Start end-of-stream
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className={`clozzz-remote__btn clozzz-remote__btn--power${
-            powerConfirmArmed ? " is-armed" : ""
-          }`}
-          disabled={off || isBusy("power")}
-          onClick={onPowerOffClick}
-          aria-live="polite"
-          tabIndex={off ? -1 : undefined}
-        >
-          {powerConfirmArmed
-            ? "Press again to power off overlay"
-            : "Power off overlay"}
-        </button>
       </div>
     );
   };
@@ -1461,6 +1500,12 @@ export default function Remote({
     .filter(Boolean)
     .join(" ");
 
+  const powerAriaLabel = poweredOff
+    ? "Power on overlay"
+    : powerConfirmArmed
+      ? "Press again to power off"
+      : "Power off overlay";
+
   return (
     <div
       className={remoteClass}
@@ -1469,6 +1514,33 @@ export default function Remote({
       onTouchCancel={onTouchEnd}
       onTouchEnd={onTouchEnd}
     >
+      <div className="clozzz-remote__power-wrap">
+        <button
+          type="button"
+          className={`clozzz-remote__power-btn${
+            poweredOff
+              ? " is-off"
+              : powerConfirmArmed
+                ? " is-armed"
+                : " is-on"
+          }`}
+          disabled={isBusy("power")}
+          onClick={onPowerClick}
+          aria-label={powerAriaLabel}
+          title={powerAriaLabel}
+          aria-live="polite"
+        >
+          {!poweredOff && powerConfirmArmed ? (
+            <span className="clozzz-remote__power-prompt">
+              Press again to power off
+            </span>
+          ) : null}
+          <span className="clozzz-remote__power-glyph">
+            <PowerIcon />
+          </span>
+        </button>
+      </div>
+
       <aside className="clozzz-remote__sidebar" aria-label="Channels">
         <p className="clozzz-remote__sidebar-eyebrow">Channels</p>
         <ul className="clozzz-remote__channel-list">
