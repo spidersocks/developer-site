@@ -1363,6 +1363,11 @@ function RunningOverlay({ session, sessionKey }) {
 function useCatalog({ refreshKey = 0 } = {}) {
   const [catalog, setCatalog] = useState(() => normalizeCatalog(FALLBACK_CATALOG));
   const [ready, setReady] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  const reload = useCallback(() => {
+    setReloadTick((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1382,9 +1387,9 @@ function useCatalog({ refreshKey = 0 } = {}) {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [refreshKey, reloadTick]);
 
-  return { catalog, ready, setCatalog };
+  return { catalog, ready, setCatalog, reload };
 }
 
 function LibraryApp({ catalog: initial }) {
@@ -1437,7 +1442,7 @@ function RemoteLoading() {
   return <SurfaceLoading surface="remote" />;
 }
 
-function RemoteApp({ sessionKey, catalog, onChannelChange }) {
+function RemoteApp({ sessionKey, catalog, onChannelChange, onRefreshCatalog }) {
   useStageClass("remote");
   useEffect(() => {
     ensureLiveToken();
@@ -1458,6 +1463,7 @@ function RemoteApp({ sessionKey, catalog, onChannelChange }) {
       introCountdownEnabled={Boolean(session.introCountdownEnabled)}
       routines={routines}
       onChannelChange={onChannelChange}
+      onRefreshCatalog={onRefreshCatalog}
     />
   );
 }
@@ -1547,7 +1553,19 @@ export default function Overlay() {
   const [remoteReady, setRemoteReady] = useState(() => Boolean(deepLinkKey));
   // Refetch catalog when entering remote so deletes from the library aren't ghosts.
   const catalogRefreshKey = remoteSurface || bareRemote ? "remote" : "other";
-  const { catalog, ready } = useCatalog({ refreshKey: catalogRefreshKey });
+  const { catalog, ready, reload: reloadCatalog } = useCatalog({
+    refreshKey: catalogRefreshKey,
+  });
+
+  // Re-sync catalog when returning to the remote tab/PWA so deleted routines disappear.
+  useEffect(() => {
+    if (!remoteSurface && !bareRemote) return undefined;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") reloadCatalog();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [remoteSurface, bareRemote, reloadCatalog]);
 
   const onChannelChange = useCallback((id) => {
     if (!id) {
@@ -1746,6 +1764,7 @@ export default function Overlay() {
         sessionKey={resolvedSession.id}
         catalog={catalog}
         onChannelChange={onChannelChange}
+        onRefreshCatalog={reloadCatalog}
       />
     );
   }

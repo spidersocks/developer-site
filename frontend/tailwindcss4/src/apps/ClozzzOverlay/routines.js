@@ -166,20 +166,6 @@ export const FALLBACK_CATALOG = {
   schemaVersion: 1,
   routines: [
     {
-      id: "demo",
-      name: "demo-smoke",
-      title: "Demo Smoke",
-      routineId: "DEMO",
-      space: ["Others"],
-      description: "Short segments to verify OBS Browser Source + auto-advance.",
-      segments: [
-        { id: "demo-s1", label: "Settle in", durationSec: 5 },
-        { id: "demo-s2", label: "Reach overhead", durationSec: 5 },
-        { id: "demo-s3", label: "Soft fold", durationSec: 5 },
-        { id: "demo-s4", label: "Done soon", durationSec: 4 },
-      ],
-    },
-    {
       id: "r1",
       name: "r1-floor-unwind",
       title: "Floor Unwind",

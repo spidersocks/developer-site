@@ -1081,7 +1081,7 @@ export default function Editor({ initialCatalog }) {
         setBusy(true);
         try {
           const saved = await deleteRoutine(routine.id);
-          clearLastRoutineId(routine.id);
+          clearLastRoutineId([routine.id, routine.name, routine.routineId]);
           setCatalog(cloneCatalog(saved));
           setUnsavedListChange(false);
           if (editDraft?.id === routine.id) closeEdit();
