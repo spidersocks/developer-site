@@ -1,5 +1,5 @@
 /**
- * Clozzz ambient playlist — 9 licensed instrumentals for OBS overlay.
+ * Clozzz ambient playlist — 16 licensed instrumentals for OBS overlay.
  * Shuffled order; reshuffle when exhausted.
  *
  * Web Audio path: preload+decode ahead (countdown/idle), schedule BufferSource
@@ -21,15 +21,22 @@ import {
 export { MUSIC_SCOPE_ROUTINE, MUSIC_SCOPE_SESSION, normalizeMusicScope };
 
 export const AMBIENT_TRACKS = [
+  "/clozzz/music/aves-better.mp3",
   "/clozzz/music/aves-extra-sauce.mp3",
   "/clozzz/music/curtis-cole-chillax.mp3",
   "/clozzz/music/elifas-sonaru-calm-breeze.mp3",
   "/clozzz/music/frozenjazz-mellow-sofa.mp3",
   "/clozzz/music/keston-wright-summertime.mp3",
   "/clozzz/music/kitrano-grateful.mp3",
+  "/clozzz/music/lalinea-aperitif.mp3",
+  "/clozzz/music/less-gravity-cloud-adventure.mp3",
   "/clozzz/music/mansij-eternal-sleep.mp3",
+  "/clozzz/music/meod-soft-sand.mp3",
   "/clozzz/music/steven-beddall-heavenly-mellow.mp3",
+  "/clozzz/music/warmkeys-looseleaf.mp3",
+  "/clozzz/music/warmkeys-penance.mp3",
   "/clozzz/music/wav-two-fleeting-colors.mp3",
+  "/clozzz/music/wav-two-ocean-hued.mp3",
 ];
 
 /**
