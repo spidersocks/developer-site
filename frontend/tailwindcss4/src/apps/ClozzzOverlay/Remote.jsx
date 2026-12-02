@@ -9,6 +9,14 @@ import {
   setStudioPower,
 } from "./api.js";
 import { DEFAULT_CUE_VOLUME } from "./ambientMusic.js";
+import {
+  formatClock,
+  formatClockPad,
+  remainingFromLive,
+  stampLive,
+  timerBand,
+} from "./liveClock.js";
+import { useWakeLock } from "./useWakeLock.js";
 
 /** Match OBS overlay cadence — peer remotes should converge within ~0.5–1s. */
 const POLL_MS = 400;
@@ -204,6 +212,152 @@ function tweenFromOffset(offset) {
 }
 
 /**
+ * Large distance-readable live monitor shown while a routine is actively
+ * playing (running / break / paused / countdown). Ticks locally at 10Hz so
+ * parent buttons/sliders do not re-render on each clock tick.
+ */
+function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible }) {
+  const [now, setNow] = useState(() => Date.now());
+  const activelyTicking =
+    !isPaused &&
+    (isCountdown ||
+      live?.status === "running" ||
+      (live?.status === "break" && live?.breakStartedAtMs != null));
+
+  useEffect(() => {
+    setNow(Date.now());
+    if (!activelyTicking) return undefined;
+    const id = window.setInterval(() => setNow(Date.now()), 100);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setNow(Date.now());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [activelyTicking, live]);
+
+  const derived = remainingFromLive(live, now, routine);
+  const segments = live?.segments?.length
+    ? live.segments
+    : routine?.segments || [];
+  const total = segments.length;
+  const onBreak = !isCountdown && Boolean(derived.onBreak);
+  const paused = Boolean(isPaused || derived.paused);
+  const index =
+    typeof derived.segmentIndex === "number"
+      ? derived.segmentIndex
+      : live?.segmentIndex ?? 0;
+  const current = segments[index] || segments[0] || null;
+  const next = derived.done || onBreak ? null : segments[index + 1] ?? null;
+
+  const durationMs = isCountdown
+    ? derived.durationMs || (live?.countdownDurationSec || 180) * 1000
+    : onBreak
+      ? derived.durationMs || (live?.breakDurationSec || live?.breakSec || 10) * 1000
+      : derived.durationMs ||
+        (current?.durationSec || live?.segmentDurationSec || 0) * 1000;
+
+  const remainingMs = Math.max(0, Number(derived.remainingMs) || 0);
+  const remainingSec = remainingMs / 1000;
+  const remainingFrac =
+    !derived.done && durationMs > 0
+      ? Math.min(1, Math.max(0, remainingMs / durationMs))
+      : 0;
+  const elapsedFrac =
+    !derived.done && durationMs > 0 ? 1 - remainingFrac : derived.done ? 1 : 0;
+
+  const band = isCountdown
+    ? remainingSec <= 10
+      ? "critical"
+      : "calm"
+    : timerBand(remainingFrac, remainingSec, Boolean(derived.done));
+
+  const timerText = isCountdown
+    ? formatClockPad(remainingSec)
+    : formatClock(remainingSec);
+
+  const stepText = isCountdown
+    ? "Starting soon"
+    : onBreak
+      ? total > 0
+        ? `Up next · ${Math.min(index + 1, total)} of ${total}`
+        : "Up next"
+      : total > 0
+        ? `Exercise ${Math.min(index + 1, total)} of ${total}`
+        : "Live";
+
+  const currentText = isCountdown
+    ? ""
+    : onBreak
+      ? "Break"
+      : derived.currentLabel || current?.label || live?.currentLabel || "…";
+
+  const nextCue = isCountdown
+    ? segments[0]?.label || ""
+    : onBreak
+      ? derived.currentLabel || current?.label || live?.currentLabel || "…"
+      : next?.label || "Finish";
+  const isFinish = !isCountdown && !onBreak && !next?.label;
+
+  const badges = [];
+  if (paused) badges.push({ key: "paused", text: "Paused", tone: "paused" });
+  if (!chromeVisible && !isCountdown) {
+    badges.push({ key: "hidden", text: "Hidden on OBS", tone: "muted" });
+  }
+
+  return (
+    <section
+      className={`clozzz-remote__live clozzz-remote__live--${band}${
+        paused ? " is-paused" : ""
+      }${onBreak ? " is-break" : ""}${isCountdown ? " is-countdown" : ""}`}
+      aria-live="off"
+      aria-label="Live routine timer"
+    >
+      <div className="clozzz-remote__live-meta">
+        <span className="clozzz-remote__live-step">{stepText}</span>
+        {badges.length > 0 ? (
+          <span className="clozzz-remote__live-badges">
+            {badges.map((b) => (
+              <span
+                key={b.key}
+                className={`clozzz-remote__live-badge clozzz-remote__live-badge--${b.tone}`}
+              >
+                {b.text}
+              </span>
+            ))}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="clozzz-remote__live-hero">
+        {currentText ? (
+          <p className="clozzz-remote__live-current">{currentText}</p>
+        ) : null}
+        <p className="clozzz-remote__live-clock">{timerText}</p>
+      </div>
+
+      <div className="clozzz-remote__live-rail" aria-hidden="true">
+        <span
+          className="clozzz-remote__live-rail-fill"
+          style={{ width: `${Math.round(elapsedFrac * 1000) / 10}%` }}
+        />
+      </div>
+
+      {nextCue ? (
+        <div
+          className={`clozzz-remote__live-next${isFinish ? " is-finish" : ""}`}
+        >
+          <span className="clozzz-remote__live-next-label">Next</span>
+          <span className="clozzz-remote__live-next-value">{nextCue}</span>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
  * Control remote — mobile Embla scale-on-focus channel swipe + desktop sidebar.
  * Live/countdown locks swipe (no neighbor peeks). Product URL stays `/clozzz-remote`.
  */
@@ -259,6 +413,9 @@ export default function Remote({
   sessionKeyRef.current = sessionKey;
   liveRef.current = live;
 
+  // Keep screen awake on iOS Safari / PWA while remote is open and active.
+  useWakeLock(!poweredOff);
+
   const channelIds = useMemo(() => routines.map((r) => r.id), [routines]);
   const channelIndex = channelIds.indexOf(sessionKey);
   const multiChannel = channelIds.length > 1;
@@ -299,7 +456,7 @@ export default function Remote({
       liveRevRef.current = rev;
     }
     if (updated) liveUpdatedRef.current = updated;
-    setLive(snap);
+    setLive(stampLive(snap));
     return true;
   }, []);
 
@@ -869,7 +1026,13 @@ export default function Remote({
     inBreak &&
     live?.breakStartedAtMs == null &&
     typeof live?.breakPausedRemainingMs === "number";
+  const isPausedState = status === "paused" || breakPaused;
   const chromeVisible = live?.chromeVisible !== false;
+  const showLiveMonitor =
+    !poweredOff &&
+    Boolean(live) &&
+    (inCountdown || status === "running" || status === "paused" || inBreak);
+  const activeRoutine = routineById(sessionKey);
   const introEnabled =
     Boolean(live?.introCountdownEnabled) ||
     (status === "idle" &&
@@ -995,6 +1158,15 @@ export default function Remote({
         className={`clozzz-remote__pad${off ? " clozzz-remote__pad--peer" : ""}`}
         aria-hidden={off || undefined}
       >
+        {interactive && showLiveMonitor ? (
+          <RemoteLiveMonitor
+            live={live}
+            routine={activeRoutine}
+            isCountdown={inCountdown}
+            isPaused={isPausedState}
+            chromeVisible={chromeVisible}
+          />
+        ) : null}
         {inCountdown ? (
           <button
             type="button"
@@ -1284,6 +1456,7 @@ export default function Remote({
     swipeLocked ? "is-swipe-locked" : "",
     canSwipe ? "is-channel-open" : "",
     canPullRefresh ? "" : "is-pull-locked",
+    showLiveMonitor ? "is-live-monitor" : "",
   ]
     .filter(Boolean)
     .join(" ");
