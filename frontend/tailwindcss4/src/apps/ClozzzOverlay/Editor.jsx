@@ -8,6 +8,7 @@ import {
   DEFAULT_BREAK_SEC,
   DEFAULT_EXERCISE_DURATION_SEC,
   DEFAULT_INTRO_COUNTDOWN_SEC,
+  exerciseNameError,
   formatDuration,
   newId,
   sessionTotalSec,
@@ -487,6 +488,11 @@ function EditRoutineModal({
     patchDraft({ segments: list.map((id) => byId[id]) });
   }
 
+  const segmentErrors = Object.fromEntries(
+    draft.segments.map((seg) => [seg.id, exerciseNameError(seg.label)])
+  );
+  const hasSegmentErrors = Object.values(segmentErrors).some(Boolean);
+
   return (
     <div className="ce-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ce-edit-title">
       <div className="ce-edit-dialog">
@@ -592,7 +598,7 @@ function EditRoutineModal({
             </div>
 
             <div className="ce-toggle-block">
-              <label className="ce-toggle">
+              <label className="ce-toggle ce-toggle--compact">
                 <input
                   type="checkbox"
                   checked={Boolean(draft.breaksEnabled)}
@@ -609,9 +615,6 @@ function EditRoutineModal({
                 <span className="ce-toggle__ui" aria-hidden="true" />
                 <span className="ce-toggle__copy">
                   <span className="ce-toggle__title">Breaks between exercises</span>
-                  <span className="ce-toggle__hint">
-                    Insert a rest countdown between each exercise
-                  </span>
                 </span>
               </label>
               {draft.breaksEnabled ? (
@@ -633,7 +636,7 @@ function EditRoutineModal({
 
           <div className="ce-stream-opts" aria-label="Sound options">
             <div className="ce-toggle-block">
-              <label className="ce-toggle">
+              <label className="ce-toggle ce-toggle--compact">
                 <input
                   type="checkbox"
                   checked={
@@ -648,15 +651,12 @@ function EditRoutineModal({
                 <span className="ce-toggle__ui" aria-hidden="true" />
                 <span className="ce-toggle__copy">
                   <span className="ce-toggle__title">Timer sounds</span>
-                  <span className="ce-toggle__hint">
-                    Mixkit countdown cue at the end of each exercise and break
-                  </span>
                 </span>
               </label>
             </div>
 
             <div className="ce-toggle-block">
-              <label className="ce-toggle">
+              <label className="ce-toggle ce-toggle--compact">
                 <input
                   type="checkbox"
                   checked={Boolean(draft.musicEnabled)}
@@ -667,10 +667,6 @@ function EditRoutineModal({
                 <span className="ce-toggle__ui" aria-hidden="true" />
                 <span className="ce-toggle__copy">
                   <span className="ce-toggle__title">Ambient music</span>
-                  <span className="ce-toggle__hint">
-                    Shuffled playlist on the OBS overlay — starts at countdown
-                    end (follows remote mute)
-                  </span>
                 </span>
               </label>
             </div>
@@ -681,73 +677,90 @@ function EditRoutineModal({
               <h3>Exercises · {formatDuration(sessionTotalSec(draft))}</h3>
             </div>
             <ul className="ce-segment-list">
-              {draft.segments.map((seg) => (
-                <li
-                  key={seg.id}
-                  className={`ce-segment${
-                    draggingSegment === seg.id ? " is-dragging" : ""
-                  }${
-                    overSegment === seg.id && draggingSegment !== seg.id
-                      ? " is-drag-over"
-                      : ""
-                  }`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (draggingSegment && draggingSegment !== seg.id) {
-                      setOverSegment(seg.id);
-                    }
-                  }}
-                  onDrop={() => onSegmentDrop(seg.id)}
-                >
-                  <button
-                    type="button"
-                    className="ce-drag-handle"
-                    draggable
-                    onDragStart={() => {
-                      dragSegment.current = seg.id;
-                      setDraggingSegment(seg.id);
+              {draft.segments.map((seg) => {
+                const segErr = segmentErrors[seg.id];
+                const errId = segErr ? `ce-seg-err-${seg.id}` : undefined;
+                return (
+                  <li
+                    key={seg.id}
+                    className={`ce-segment${
+                      draggingSegment === seg.id ? " is-dragging" : ""
+                    }${
+                      overSegment === seg.id && draggingSegment !== seg.id
+                        ? " is-drag-over"
+                        : ""
+                    }`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (draggingSegment && draggingSegment !== seg.id) {
+                        setOverSegment(seg.id);
+                      }
                     }}
-                    onDragEnd={() => {
-                      dragSegment.current = null;
-                      setDraggingSegment(null);
-                      setOverSegment(null);
-                    }}
-                    aria-label={`Reorder ${seg.label}`}
+                    onDrop={() => onSegmentDrop(seg.id)}
                   >
-                    ⋮⋮
-                  </button>
-                  <input
-                    className="ce-segment__name"
-                    aria-label="Exercise name"
-                    value={seg.label}
-                    onChange={(e) => updateSegment(seg.id, { label: e.target.value })}
-                  />
-                  <DurationField
-                    value={seg.durationSec}
-                    ariaLabel={`Duration for ${seg.label}`}
-                    onChange={(durationSec) => updateSegment(seg.id, { durationSec })}
-                  />
-                  <OverflowMenu
-                    open={menuKey === seg.id}
-                    onToggle={() =>
-                      setMenuKey((k) => (k === seg.id ? null : seg.id))
-                    }
-                    onClose={() => setMenuKey(null)}
-                    items={[
-                      {
-                        label: "Duplicate",
-                        onSelect: () => duplicateSegment(seg),
-                      },
-                      {
-                        label: "Delete",
-                        danger: true,
-                        disabled: draft.segments.length <= 1,
-                        onSelect: () => removeSegment(seg.id),
-                      },
-                    ]}
-                  />
-                </li>
-              ))}
+                    <button
+                      type="button"
+                      className="ce-drag-handle"
+                      draggable
+                      onDragStart={() => {
+                        dragSegment.current = seg.id;
+                        setDraggingSegment(seg.id);
+                      }}
+                      onDragEnd={() => {
+                        dragSegment.current = null;
+                        setDraggingSegment(null);
+                        setOverSegment(null);
+                      }}
+                      aria-label={`Reorder ${seg.label}`}
+                    >
+                      ⋮⋮
+                    </button>
+                    <div className="ce-segment__name-wrap">
+                      <input
+                        className={`ce-segment__name${segErr ? " is-invalid" : ""}`}
+                        aria-label="Exercise name"
+                        aria-invalid={segErr ? "true" : undefined}
+                        aria-describedby={errId}
+                        value={seg.label}
+                        onChange={(e) =>
+                          updateSegment(seg.id, { label: e.target.value })
+                        }
+                      />
+                      {segErr ? (
+                        <p id={errId} className="ce-segment__error" role="alert">
+                          {segErr}
+                        </p>
+                      ) : null}
+                    </div>
+                    <DurationField
+                      value={seg.durationSec}
+                      ariaLabel={`Duration for ${seg.label}`}
+                      onChange={(durationSec) =>
+                        updateSegment(seg.id, { durationSec })
+                      }
+                    />
+                    <OverflowMenu
+                      open={menuKey === seg.id}
+                      onToggle={() =>
+                        setMenuKey((k) => (k === seg.id ? null : seg.id))
+                      }
+                      onClose={() => setMenuKey(null)}
+                      items={[
+                        {
+                          label: "Duplicate",
+                          onSelect: () => duplicateSegment(seg),
+                        },
+                        {
+                          label: "Delete",
+                          danger: true,
+                          disabled: draft.segments.length <= 1,
+                          onSelect: () => removeSegment(seg.id),
+                        },
+                      ]}
+                    />
+                  </li>
+                );
+              })}
               <li className="ce-add-row">
                 <button
                   type="button"
@@ -778,7 +791,7 @@ function EditRoutineModal({
             <button
               type="button"
               className="ce-btn ce-btn--primary"
-              disabled={busy || !draft.title.trim()}
+              disabled={busy || !draft.title.trim() || hasSegmentErrors}
               onClick={onSave}
             >
               {busy ? "Saving…" : "Save"}
@@ -894,6 +907,13 @@ export default function Editor({ initialCatalog }) {
 
   async function saveEdit() {
     if (!editDraft) return;
+    const firstSegErr = (editDraft.segments || [])
+      .map((s) => exerciseNameError(s.label))
+      .find(Boolean);
+    if (firstSegErr) {
+      setEditError(firstSegErr);
+      return;
+    }
     setBusy(true);
     setEditError("");
     try {

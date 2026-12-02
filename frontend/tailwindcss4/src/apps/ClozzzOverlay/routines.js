@@ -39,6 +39,25 @@ export const DEFAULT_EXERCISE_DURATION_SEC = 60;
 /** Customary rest between exercises. */
 export const DEFAULT_BREAK_SEC = 10;
 /**
+ * BL overlay exercise card (~34vw → ~451px copy col at 1920×1080, ~55.7px
+ * Segoe UI Semibold) fits ~15 chars/line (~30 chars across 2 lines).
+ */
+export const MAX_EXERCISE_NAME_LENGTH = 30;
+
+/**
+ * Validate an exercise name for the BL overlay card layout.
+ * @param {unknown} label
+ * @returns {string} Error message, or empty string when valid.
+ */
+export function exerciseNameError(label) {
+  const len = String(label || "").trim().length;
+  if (len === 0) return "Exercise name is required.";
+  if (len > MAX_EXERCISE_NAME_LENGTH) {
+    return `Too long for the overlay (${len}/${MAX_EXERCISE_NAME_LENGTH} chars) — shorten to ${MAX_EXERCISE_NAME_LENGTH} or fewer.`;
+  }
+  return "";
+}
+/**
  * Ambient musicScope API field — unused by playback (always countdown-end).
  * Kept defaulted for backend round-trip compat.
  */
@@ -402,6 +421,12 @@ export function toServerRoutine(routine) {
     musicEnabled: Boolean(rest.musicEnabled),
     // Unused by playback; always persist the countdown-end default.
     musicScope: MUSIC_SCOPE_ROUTINE,
+    segments: Array.isArray(rest.segments)
+      ? rest.segments.map((seg) => ({
+          ...seg,
+          label: String(seg?.label || "").trim(),
+        }))
+      : [],
   };
 }
 

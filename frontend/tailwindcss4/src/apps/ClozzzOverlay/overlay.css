@@ -405,16 +405,11 @@ html.clozzz-stage-preview #root {
   font-size: var(--clozzz-move-size);
   font-weight: 600;
   font-variation-settings: "wght" 600;
-  /* Slightly open leading so g/y/p descenders aren’t clipped by line-clamp. */
   line-height: 1.18;
   letter-spacing: 0.005em;
   color: #f3ead7;
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  overflow-wrap: break-word;
   /* Extra bottom breathing room for the last line’s descenders. */
   padding-bottom: 0.06em;
 }
@@ -541,9 +536,7 @@ html.clozzz-stage-preview #root {
   /* Brighter priority over quiet Exercise N of M */
   color: var(--clozzz-next);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 /* ——— Picker pages ——— */

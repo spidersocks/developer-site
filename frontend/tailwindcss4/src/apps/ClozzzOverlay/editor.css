@@ -444,6 +444,14 @@
   cursor: pointer;
 }
 
+.ce-toggle--compact {
+  align-items: center;
+}
+
+.ce-toggle--compact .ce-toggle__ui {
+  margin-top: 0;
+}
+
 .ce-toggle input {
   position: absolute;
   opacity: 0;
@@ -795,7 +803,7 @@
   display: grid;
   grid-template-columns: 1.5rem minmax(0, 1fr) auto auto;
   gap: 0.35rem;
-  align-items: center;
+  align-items: start;
   padding: 0.25rem 0.25rem 0.25rem 0.15rem;
   border: 1px solid transparent;
   border-radius: 0.25rem;
@@ -806,6 +814,11 @@
     box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
     opacity 0.15s ease,
     background 0.12s ease;
+}
+
+.ce-segment .ce-drag-handle,
+.ce-segment .ce-overflow {
+  margin-top: 0.05rem;
 }
 
 .ce-segment:hover {
@@ -824,6 +837,12 @@
   box-shadow: inset 0 2px 0 0 var(--ce-accent);
 }
 
+.ce-segment__name-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .ce-segment__name {
   width: 100%;
   border: 1px solid transparent;
@@ -839,6 +858,23 @@
   outline: none;
   border-color: var(--ce-accent);
   background: #fff;
+}
+
+.ce-segment__name.is-invalid {
+  border-color: var(--ce-danger);
+  background: #fff;
+}
+
+.ce-segment__name.is-invalid:focus {
+  border-color: var(--ce-danger);
+  box-shadow: 0 0 0 1px var(--ce-danger);
+}
+
+.ce-segment__error {
+  margin: 0.2rem 0 0 0.35rem;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--ce-danger);
 }
 
 /* Compact duration: −  m:ss  +  (Material / fitness stepper pattern) */
