@@ -4,6 +4,11 @@
  */
 
 /** @typedef {{ id: string, label: string, durationSec: number }} Segment */
+/**
+ * @typedef {{ type: "segment", id: string, title: string, exerciseIds: string[] }} SegmentGroupNode
+ * @typedef {{ type: "exercise", id: string }} ExerciseLayoutNode
+ * @typedef {SegmentGroupNode | ExerciseLayoutNode} LayoutNode
+ */
 
 /** Bounded space options for the editor multi-select. */
 export const SPACE_OPTIONS = ["Floor mat", "Bed", "Others"];
@@ -24,7 +29,8 @@ export const SPACE_OPTIONS = ["Floor mat", "Bed", "Others"];
  *   timerSoundsEnabled?: boolean,
  *   musicEnabled?: boolean,
  *   musicScope?: "routine" | "session", // unused; defaulted for API compat
- *   segments: Segment[]
+ *   segments: Segment[],
+ *   exerciseLayout?: LayoutNode[]
  * }} Session
  */
 /** @typedef {{ schemaVersion: number, updatedAt?: string, routines: Session[] }} Catalog */
@@ -43,6 +49,8 @@ export const DEFAULT_BREAK_SEC = 10;
  * Segoe UI Semibold) fits ~15 chars/line (~30 chars across 2 lines).
  */
 export const MAX_EXERCISE_NAME_LENGTH = 30;
+/** Segment group names match the 30-char overlay-safe cap. */
+export const MAX_SEGMENT_TITLE_LENGTH = 30;
 
 /**
  * Validate an exercise name for the BL overlay card layout.
@@ -56,6 +64,189 @@ export function exerciseNameError(label) {
     return `Too long for the overlay (${len}/${MAX_EXERCISE_NAME_LENGTH} chars) — shorten to ${MAX_EXERCISE_NAME_LENGTH} or fewer.`;
   }
   return "";
+}
+
+/**
+ * Validate a segment group name (required, ≤30 chars).
+ * @param {unknown} title
+ * @returns {string} Error message, or empty string when valid.
+ */
+export function segmentTitleError(title) {
+  const len = String(title || "").trim().length;
+  if (len === 0) return "Segment name is required.";
+  if (len > MAX_SEGMENT_TITLE_LENGTH) {
+    return `Too long (${len}/${MAX_SEGMENT_TITLE_LENGTH} chars) — shorten to ${MAX_SEGMENT_TITLE_LENGTH} or fewer.`;
+  }
+  return "";
+}
+
+/** @param {Partial<Session> | null | undefined} routine */
+export function hasSegmentGroups(routine) {
+  return (
+    Array.isArray(routine?.exerciseLayout) &&
+    routine.exerciseLayout.some((n) => n?.type === "segment")
+  );
+}
+
+/**
+ * Normalize optional 1-level exerciseLayout against flat segments.
+ * Returns undefined when 0 segment groups exist (flat routine parity).
+ * @param {unknown} rawLayout
+ * @param {Segment[]} segments
+ * @param {{ trimTitles?: boolean }} [options]
+ * @returns {LayoutNode[] | undefined}
+ */
+export function normalizeExerciseLayout(
+  rawLayout,
+  segments = [],
+  { trimTitles = false } = {}
+) {
+  if (!Array.isArray(rawLayout) || rawLayout.length === 0) return undefined;
+  const list = Array.isArray(segments) ? segments : [];
+  const byLower = new Map();
+  for (const seg of list) {
+    if (seg?.id) byLower.set(String(seg.id).toLowerCase(), seg);
+  }
+  const seenGroups = new Set();
+  const seenEx = new Set();
+  const layout = [];
+
+  for (const node of rawLayout) {
+    if (!node || typeof node !== "object") continue;
+    const type = String(node.type || "").trim().toLowerCase();
+    if (type === "segment") {
+      const id = String(node.id || "").trim() || newId("grp");
+      const idKey = id.toLowerCase();
+      if (seenGroups.has(idKey)) continue;
+      seenGroups.add(idKey);
+      const rawTitle = String(node.title ?? "");
+      const title = trimTitles ? rawTitle.trim() : rawTitle;
+      const exerciseIds = [];
+      if (Array.isArray(node.exerciseIds)) {
+        for (const rawId of node.exerciseIds) {
+          const key = String(rawId || "").trim().toLowerCase();
+          const match = byLower.get(key);
+          if (match && !seenEx.has(key)) {
+            seenEx.add(key);
+            exerciseIds.push(match.id);
+          }
+        }
+      }
+      layout.push({ type: "segment", id, title, exerciseIds });
+    } else if (type === "exercise") {
+      const key = String(node.id || "").trim().toLowerCase();
+      const match = byLower.get(key);
+      if (match && !seenEx.has(key)) {
+        seenEx.add(key);
+        layout.push({ type: "exercise", id: match.id });
+      }
+    }
+  }
+
+  for (const seg of list) {
+    if (!seg?.id) continue;
+    const key = String(seg.id).toLowerCase();
+    if (!seenEx.has(key)) {
+      seenEx.add(key);
+      layout.push({ type: "exercise", id: seg.id });
+    }
+  }
+
+  if (!layout.some((n) => n.type === "segment")) return undefined;
+  return layout;
+}
+
+/**
+ * Reorder flat exercises in depth-first traversal order of exerciseLayout.
+ * @param {Segment[]} segments
+ * @param {LayoutNode[] | undefined} exerciseLayout
+ * @returns {Segment[]}
+ */
+export function flattenExercisesFromLayout(segments = [], exerciseLayout) {
+  const list = Array.isArray(segments) ? segments : [];
+  if (!Array.isArray(exerciseLayout) || exerciseLayout.length === 0) {
+    return [...list];
+  }
+  const byLower = new Map();
+  for (const seg of list) {
+    if (seg?.id) byLower.set(String(seg.id).toLowerCase(), seg);
+  }
+  const seen = new Set();
+  const out = [];
+  const pushId = (rawId) => {
+    const key = String(rawId || "").trim().toLowerCase();
+    const match = byLower.get(key);
+    if (match && !seen.has(key)) {
+      seen.add(key);
+      out.push(match);
+    }
+  };
+  for (const node of exerciseLayout) {
+    if (!node || typeof node !== "object") continue;
+    if (node.type === "segment" && Array.isArray(node.exerciseIds)) {
+      for (const id of node.exerciseIds) pushId(id);
+    } else if (node.type === "exercise") {
+      pushId(node.id);
+    }
+  }
+  for (const seg of list) {
+    if (seg?.id) pushId(seg.id);
+  }
+  return out;
+}
+
+/**
+ * Always returns a full LayoutNode[] for editor rendering/mutation.
+ * @param {Partial<Session>} routine
+ * @returns {LayoutNode[]}
+ */
+export function getEffectiveLayout(routine) {
+  const segments = Array.isArray(routine?.segments) ? routine.segments : [];
+  const normalized = normalizeExerciseLayout(routine?.exerciseLayout, segments);
+  if (normalized) return normalized;
+  return segments.map((s) => ({ type: "exercise", id: s.id }));
+}
+
+/**
+ * Apply a new layout to a routine, syncing flat segments order and omitting
+ * exerciseLayout when 0 segment groups remain.
+ * @param {Session} routine
+ * @param {LayoutNode[]} nextLayout
+ * @param {Segment[]} [nextSegments]
+ * @returns {Session}
+ */
+export function applyLayoutChange(routine, nextLayout, nextSegments) {
+  const baseSegments = Array.isArray(nextSegments)
+    ? nextSegments
+    : Array.isArray(routine?.segments)
+      ? routine.segments
+      : [];
+  const orderedSegments = flattenExercisesFromLayout(baseSegments, nextLayout);
+  const normalizedLayout = normalizeExerciseLayout(nextLayout, orderedSegments);
+  const { exerciseLayout: _prevLayout, ...rest } = routine;
+  if (!normalizedLayout) {
+    return { ...rest, segments: orderedSegments };
+  }
+  return {
+    ...rest,
+    segments: orderedSegments,
+    exerciseLayout: normalizedLayout,
+  };
+}
+
+/**
+ * Subtotal duration in seconds for a segment group.
+ * @param {SegmentGroupNode} group
+ * @param {Map<string, Segment> | Record<string, Segment>} byId
+ */
+export function segmentSubtotalSec(group, byId) {
+  if (!group || !Array.isArray(group.exerciseIds)) return 0;
+  let total = 0;
+  for (const id of group.exerciseIds) {
+    const seg = byId instanceof Map ? byId.get(id) : byId?.[id];
+    if (seg) total += Number(seg.durationSec) || 0;
+  }
+  return total;
 }
 /**
  * Ambient musicScope API field — unused by playback (always countdown-end).
@@ -129,9 +320,17 @@ export function normalizeRoutine(routine) {
     streamEndedEnabled: _legacyEndedEnabled,
     streamEndedSec: _legacyEndedSec,
     streamEndedMessage: _legacyEndedMessage,
+    exerciseLayout: rawExerciseLayout,
     ...rest
   } = routine;
-  return {
+  const rawSegments = Array.isArray(routine.segments) ? routine.segments : [];
+  const exerciseLayout = normalizeExerciseLayout(rawExerciseLayout, rawSegments, {
+    trimTitles: true,
+  });
+  const segments = exerciseLayout
+    ? flattenExercisesFromLayout(rawSegments, exerciseLayout)
+    : rawSegments;
+  const normalized = {
     ...rest,
     description,
     space: normalizeSpace(routine.space),
@@ -150,7 +349,12 @@ export function normalizeRoutine(routine) {
         : Boolean(routine.timerSoundsEnabled),
     musicEnabled: Boolean(routine.musicEnabled),
     musicScope: normalizeMusicScope(routine.musicScope),
+    segments,
   };
+  if (exerciseLayout) {
+    normalized.exerciseLayout = exerciseLayout;
+  }
+  return normalized;
 }
 
 export function normalizeCatalog(catalog) {
@@ -387,15 +591,30 @@ export function blankRoutine(existing = [], overrides = {}) {
 /** Strip client-only and removed legacy flags before sending to the API. */
 export function toServerRoutine(routine) {
   const {
-    localOnly,
-    dirty,
+    localOnly: _localOnly,
+    dirty: _dirty,
     insertAfterId: _insertAfterId,
     streamEndedEnabled: _legacyEndedEnabled,
     streamEndedSec: _legacyEndedSec,
     streamEndedMessage: _legacyEndedMessage,
+    exerciseLayout: rawExerciseLayout,
     ...rest
   } = routine;
-  return {
+  const trimmedSegments = Array.isArray(rest.segments)
+    ? rest.segments.map((seg) => ({
+        ...seg,
+        label: String(seg?.label || "").trim(),
+      }))
+    : [];
+  const exerciseLayout = normalizeExerciseLayout(
+    rawExerciseLayout,
+    trimmedSegments,
+    { trimTitles: true }
+  );
+  const segments = exerciseLayout
+    ? flattenExercisesFromLayout(trimmedSegments, exerciseLayout)
+    : trimmedSegments;
+  const payload = {
     ...rest,
     space: normalizeSpace(rest.space),
     introCountdownMessage: String(rest.introCountdownMessage || "").trim(),
@@ -408,13 +627,12 @@ export function toServerRoutine(routine) {
     musicEnabled: Boolean(rest.musicEnabled),
     // Unused by playback; always persist the countdown-end default.
     musicScope: MUSIC_SCOPE_ROUTINE,
-    segments: Array.isArray(rest.segments)
-      ? rest.segments.map((seg) => ({
-          ...seg,
-          label: String(seg?.label || "").trim(),
-        }))
-      : [],
+    segments,
   };
+  if (exerciseLayout) {
+    payload.exerciseLayout = exerciseLayout;
+  }
+  return payload;
 }
 
 /**
@@ -486,4 +704,43 @@ export function assertSoundFieldsPersisted(sent, catalog) {
     );
   }
   // musicScope is unused by playback; do not assert round-trip.
+}
+
+/**
+ * Segment groups must round-trip; old Fly builds silently drop exerciseLayout.
+ * @param {Partial<Session>} sent
+ * @param {Catalog} catalog
+ */
+export function assertLayoutPersisted(sent, catalog) {
+  if (!sent || !catalog) return;
+  const id = String(sent.id || "").toLowerCase();
+  const got = (catalog.routines || []).find(
+    (r) => String(r.id || "").toLowerCase() === id
+  );
+  if (!got) return;
+  const sentHas = hasSegmentGroups(sent);
+  const gotHas = hasSegmentGroups(got);
+  if (sentHas && !gotHas) {
+    throw new Error(
+      "Segments were not saved — backend is outdated. Deploy unified-backend to Fly (fly deploy), then try again."
+    );
+  }
+  if (!sentHas && gotHas) {
+    throw new Error(
+      "Segment removal did not persist on the server. Redeploy unified-backend, then save again."
+    );
+  }
+  if (sentHas && gotHas) {
+    const sentNorm = normalizeExerciseLayout(sent.exerciseLayout, sent.segments, {
+      trimTitles: true,
+    });
+    const gotNorm = normalizeExerciseLayout(got.exerciseLayout, got.segments, {
+      trimTitles: true,
+    });
+    if (JSON.stringify(sentNorm) !== JSON.stringify(gotNorm)) {
+      throw new Error(
+        "Segments did not persist on the server. Redeploy unified-backend, then save again."
+      );
+    }
+  }
 }

@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   assertBreakFieldsPersisted,
+  assertLayoutPersisted,
   assertSoundFieldsPersisted,
   blankRoutine,
   clampBreakSec,
   clampCountdownSec,
   DEFAULT_BREAK_SEC,
-  DEFAULT_EXERCISE_DURATION_SEC,
   DEFAULT_INTRO_COUNTDOWN_SEC,
   exerciseNameError,
   formatDuration,
+  hasSegmentGroups,
   newId,
+  normalizeExerciseLayout,
+  segmentTitleError,
   sessionTotalSec,
   slugify,
   SPACE_OPTIONS,
@@ -23,6 +26,7 @@ import {
   saveRoutine,
 } from "./api.js";
 import { clearLastRoutineId } from "./Remote.jsx";
+import RoutineSegmentsEditor from "./RoutineSegmentsEditor.jsx";
 import "./editor.css";
 
 const DURATION_STEP = 15;
@@ -60,6 +64,16 @@ export function routineEditSnapshot(routine) {
   if (!routine) return "";
   const spaceSet = new Set(Array.isArray(routine.space) ? routine.space : []);
   const space = SPACE_OPTIONS.filter((opt) => spaceSet.has(opt));
+  const segments = Array.isArray(routine.segments)
+    ? routine.segments.map((s) => ({
+        id: s.id,
+        label: String(s.label ?? ""),
+        durationSec: Math.max(1, Math.round(Number(s.durationSec) || 1)),
+      }))
+    : [];
+  const exerciseLayout = hasSegmentGroups(routine)
+    ? normalizeExerciseLayout(routine.exerciseLayout, segments)
+    : undefined;
   return JSON.stringify({
     title: String(routine.title ?? ""),
     space,
@@ -77,13 +91,8 @@ export function routineEditSnapshot(routine) {
         ? true
         : Boolean(routine.timerSoundsEnabled),
     musicEnabled: Boolean(routine.musicEnabled),
-    segments: Array.isArray(routine.segments)
-      ? routine.segments.map((s) => ({
-          id: s.id,
-          label: String(s.label ?? ""),
-          durationSec: Math.max(1, Math.round(Number(s.durationSec) || 1)),
-        }))
-      : [],
+    segments,
+    ...(exerciseLayout ? { exerciseLayout } : {}),
   });
 }
 
@@ -163,8 +172,20 @@ function OpenExternalIcon() {
 }
 
 function ConfirmModal({ title, body, confirmLabel, danger, onConfirm, onCancel }) {
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+      }
+    }
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [onCancel]);
+
   return (
-    <div className="ce-modal-backdrop" role="dialog" aria-modal="true">
+    <div className="ce-modal-backdrop ce-modal-backdrop--confirm" role="dialog" aria-modal="true">
       <div className="ce-modal">
         <h3>{title}</h3>
         <p>{body}</p>
@@ -267,6 +288,7 @@ function DurationField({
             }
             if (e.key === "Escape") {
               e.preventDefault();
+              e.stopPropagation();
               setEditing(false);
               setDraft(formatMmSs(value));
               onDirtyRef.current?.(false);
@@ -347,13 +369,17 @@ function OverflowMenu({ open, onToggle, onClose, items }) {
       if (!rootRef.current?.contains(e.target)) onClose();
     }
     function onKey(e) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     }
     document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
   }, [open, onClose]);
 
@@ -371,21 +397,44 @@ function OverflowMenu({ open, onToggle, onClose, items }) {
       </button>
       {open ? (
         <div className="ce-menu" role="menu">
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              className={`ce-menu__item${item.danger ? " is-danger" : ""}`}
-              disabled={item.disabled}
-              onClick={() => {
-                onClose();
-                item.onSelect();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
+          {items.map((item, idx) => {
+            if (item.type === "separator") {
+              return (
+                <div
+                  key={item.key || `sep-${idx}`}
+                  className="ce-menu__sep"
+                  role="separator"
+                />
+              );
+            }
+            if (item.type === "heading") {
+              return (
+                <div
+                  key={item.key || `head-${idx}`}
+                  className="ce-menu__heading"
+                  role="presentation"
+                >
+                  {item.label}
+                </div>
+              );
+            }
+            return (
+              <button
+                key={item.key || `${item.label}-${idx}`}
+                type="button"
+                role="menuitem"
+                className={`ce-menu__item${item.danger ? " is-danger" : ""}`}
+                disabled={item.disabled}
+                title={item.title}
+                onClick={() => {
+                  onClose();
+                  item.onSelect();
+                }}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -461,16 +510,19 @@ function EditRoutineModal({
   draft,
   busy,
   error,
+  confirmOpen,
   onChange,
   onDurationFieldDirty,
+  onRequestConfirm,
   onSave,
   onCancel,
 }) {
-  const [menuKey, setMenuKey] = useState(null);
-  const [draggingSegment, setDraggingSegment] = useState(null);
-  const [overSegment, setOverSegment] = useState(null);
-  const dragSegment = useRef(null);
   const titleRef = useRef(null);
+  const segmentsInteractionActiveRef = useRef(false);
+
+  const handleSegmentsInteractionChange = useCallback((active) => {
+    segmentsInteractionActiveRef.current = Boolean(active);
+  }, []);
 
   useEffect(() => {
     titleRef.current?.focus();
@@ -479,11 +531,19 @@ function EditRoutineModal({
 
   useEffect(() => {
     function onKey(e) {
-      if (e.key === "Escape" && !busy) onCancel();
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !busy &&
+        !confirmOpen &&
+        !segmentsInteractionActiveRef.current
+      ) {
+        onCancel();
+      }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [busy, onCancel]);
+  }, [busy, confirmOpen, onCancel]);
 
   function patchDraft(patch) {
     const next = { ...draft, ...patch };
@@ -493,59 +553,12 @@ function EditRoutineModal({
     onChange(next);
   }
 
-  function updateSegment(segId, patch) {
-    patchDraft({
-      segments: draft.segments.map((s) => (s.id === segId ? { ...s, ...patch } : s)),
-    });
-  }
-
-  function addSegment() {
-    patchDraft({
-      segments: [
-        ...draft.segments,
-        {
-          id: newId("seg"),
-          label: "New exercise",
-          durationSec: DEFAULT_EXERCISE_DURATION_SEC,
-        },
-      ],
-    });
-  }
-
-  function duplicateSegment(seg) {
-    const idx = draft.segments.findIndex((s) => s.id === seg.id);
-    const copy = { ...seg, id: newId("seg"), label: `${seg.label} (copy)` };
-    const segments = [...draft.segments];
-    segments.splice(idx + 1, 0, copy);
-    patchDraft({ segments });
-  }
-
-  function removeSegment(segId) {
-    if (draft.segments.length <= 1) return;
-    patchDraft({
-      segments: draft.segments.filter((s) => s.id !== segId),
-    });
-  }
-
-  function onSegmentDrop(targetId) {
-    const fromId = dragSegment.current;
-    dragSegment.current = null;
-    setDraggingSegment(null);
-    setOverSegment(null);
-    if (!fromId || fromId === targetId) return;
-    const list = draft.segments.map((s) => s.id);
-    const from = list.indexOf(fromId);
-    const to = list.indexOf(targetId);
-    if (from < 0 || to < 0) return;
-    list.splice(to, 0, list.splice(from, 1)[0]);
-    const byId = Object.fromEntries(draft.segments.map((s) => [s.id, s]));
-    patchDraft({ segments: list.map((id) => byId[id]) });
-  }
-
-  const segmentErrors = Object.fromEntries(
-    draft.segments.map((seg) => [seg.id, exerciseNameError(seg.label)])
+  const hasSegmentErrors = (draft.segments || []).some((seg) =>
+    Boolean(exerciseNameError(seg.label))
   );
-  const hasSegmentErrors = Object.values(segmentErrors).some(Boolean);
+  const hasGroupTitleErrors = (draft.exerciseLayout || []).some(
+    (node) => node?.type === "segment" && Boolean(segmentTitleError(node.title))
+  );
 
   return (
     <div className="ce-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ce-edit-title">
@@ -732,112 +745,15 @@ function EditRoutineModal({
             </div>
           </div>
 
-          <div className="ce-segments">
-            <div className="ce-segments__head">
-              <h3>Exercises · {formatDuration(sessionTotalSec(draft))}</h3>
-            </div>
-            <ul className="ce-segment-list">
-              {draft.segments.map((seg) => {
-                const segErr = segmentErrors[seg.id];
-                const errId = segErr ? `ce-seg-err-${seg.id}` : undefined;
-                return (
-                  <li
-                    key={seg.id}
-                    className={`ce-segment${
-                      draggingSegment === seg.id ? " is-dragging" : ""
-                    }${
-                      overSegment === seg.id && draggingSegment !== seg.id
-                        ? " is-drag-over"
-                        : ""
-                    }`}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (draggingSegment && draggingSegment !== seg.id) {
-                        setOverSegment(seg.id);
-                      }
-                    }}
-                    onDrop={() => onSegmentDrop(seg.id)}
-                  >
-                    <button
-                      type="button"
-                      className="ce-drag-handle"
-                      draggable
-                      onDragStart={() => {
-                        dragSegment.current = seg.id;
-                        setDraggingSegment(seg.id);
-                      }}
-                      onDragEnd={() => {
-                        dragSegment.current = null;
-                        setDraggingSegment(null);
-                        setOverSegment(null);
-                      }}
-                      aria-label={`Reorder ${seg.label}`}
-                    >
-                      ⋮⋮
-                    </button>
-                    <div className="ce-segment__name-wrap">
-                      <input
-                        className={`ce-segment__name${segErr ? " is-invalid" : ""}`}
-                        aria-label="Exercise name"
-                        aria-invalid={segErr ? "true" : undefined}
-                        aria-describedby={errId}
-                        value={seg.label}
-                        onChange={(e) =>
-                          updateSegment(seg.id, { label: e.target.value })
-                        }
-                      />
-                      {segErr ? (
-                        <p id={errId} className="ce-segment__error" role="alert">
-                          {segErr}
-                        </p>
-                      ) : null}
-                    </div>
-                    <DurationField
-                      value={seg.durationSec}
-                      ariaLabel={`Duration for ${seg.label}`}
-                      onDirtyChange={(dirty) =>
-                        onDurationFieldDirty?.(`seg:${seg.id}`, dirty)
-                      }
-                      onChange={(durationSec) =>
-                        updateSegment(seg.id, { durationSec })
-                      }
-                    />
-                    <OverflowMenu
-                      open={menuKey === seg.id}
-                      onToggle={() =>
-                        setMenuKey((k) => (k === seg.id ? null : seg.id))
-                      }
-                      onClose={() => setMenuKey(null)}
-                      items={[
-                        {
-                          label: "Duplicate",
-                          onSelect: () => duplicateSegment(seg),
-                        },
-                        {
-                          label: "Delete",
-                          danger: true,
-                          disabled: draft.segments.length <= 1,
-                          onSelect: () => removeSegment(seg.id),
-                        },
-                      ]}
-                    />
-                  </li>
-                );
-              })}
-              <li className="ce-add-row">
-                <button
-                  type="button"
-                  className="ce-add-row__btn"
-                  onClick={addSegment}
-                >
-                  <span className="ce-add-row__plus" aria-hidden="true">
-                    +
-                  </span>
-                  Add exercise
-                </button>
-              </li>
-            </ul>
-          </div>
+          <RoutineSegmentsEditor
+            draft={draft}
+            onChangeDraft={onChange}
+            onDurationFieldDirty={onDurationFieldDirty}
+            onRequestConfirm={onRequestConfirm}
+            onActiveInteractionChange={handleSegmentsInteractionChange}
+            DurationField={DurationField}
+            OverflowMenu={OverflowMenu}
+          />
         </div>
 
         <footer className="ce-edit-dialog__foot">
@@ -854,7 +770,12 @@ function EditRoutineModal({
             <button
               type="button"
               className="ce-btn ce-btn--primary"
-              disabled={busy || !draft.title.trim() || hasSegmentErrors}
+              disabled={
+                busy ||
+                !draft.title.trim() ||
+                hasSegmentErrors ||
+                hasGroupTitleErrors
+              }
               onClick={onSave}
             >
               {busy ? "Saving…" : "Save"}
@@ -880,13 +801,44 @@ function openRemoteHome() {
 
 export function makeDuplicate(source, existingRoutines) {
   const codes = blankRoutine(existingRoutines);
+  const cloned = cloneRoutine(source);
+  const idMap = new Map();
+  const segments = (cloned.segments || []).map((s) => {
+    const nextId = newId("seg");
+    idMap.set(s.id, nextId);
+    return { ...s, id: nextId };
+  });
+  let exerciseLayout;
+  if (hasSegmentGroups(cloned)) {
+    exerciseLayout = cloned.exerciseLayout
+      .map((node) => {
+        if (node?.type === "segment") {
+          return {
+            type: "segment",
+            id: newId("grp"),
+            title: node.title,
+            exerciseIds: (node.exerciseIds || [])
+              .map((oldId) => idMap.get(oldId))
+              .filter(Boolean),
+          };
+        }
+        if (node?.type === "exercise") {
+          const mapped = idMap.get(node.id);
+          return mapped ? { type: "exercise", id: mapped } : null;
+        }
+        return null;
+      })
+      .filter(Boolean);
+  }
+  const { exerciseLayout: _prevLayout, ...rest } = cloned;
   return {
-    ...cloneRoutine(source),
+    ...rest,
     id: codes.id,
     routineId: codes.routineId,
     name: `${codes.id}-${slugify(source.title)}-copy`,
     title: `${source.title} (copy)`,
-    segments: source.segments.map((s) => ({ ...s, id: newId("seg") })),
+    segments,
+    ...(exerciseLayout ? { exerciseLayout } : {}),
     localOnly: true,
     insertAfterId: source.id,
     updatedAt: undefined,
@@ -1047,6 +999,14 @@ export default function Editor({ initialCatalog }) {
 
   async function saveEdit() {
     if (!editDraft) return;
+    const firstGroupErr = (editDraft.exerciseLayout || [])
+      .filter((n) => n?.type === "segment")
+      .map((n) => segmentTitleError(n.title))
+      .find(Boolean);
+    if (firstGroupErr) {
+      setEditError(firstGroupErr);
+      return;
+    }
     const firstSegErr = (editDraft.segments || [])
       .map((s) => exerciseNameError(s.label))
       .find(Boolean);
@@ -1068,6 +1028,7 @@ export default function Editor({ initialCatalog }) {
       let saved = await saveRoutine(sent, { afterId });
       assertBreakFieldsPersisted(sent, saved);
       assertSoundFieldsPersisted(sent, saved);
+      assertLayoutPersisted(sent, saved);
       if (afterId) {
         const reorderedIds = computeInsertAfterOrder(
           saved.routines,
@@ -1358,8 +1319,18 @@ export default function Editor({ initialCatalog }) {
           draft={editDraft}
           busy={busy}
           error={editError}
+          confirmOpen={Boolean(confirm)}
           onChange={setEditDraft}
           onDurationFieldDirty={handleDurationFieldDirty}
+          onRequestConfirm={(spec) =>
+            setConfirm({
+              ...spec,
+              run: () => {
+                setConfirm(null);
+                spec.run();
+              },
+            })
+          }
           onSave={saveEdit}
           onCancel={closeEdit}
         />
