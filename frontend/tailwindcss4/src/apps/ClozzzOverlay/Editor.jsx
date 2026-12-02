@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   assertBreakFieldsPersisted,
   assertSoundFieldsPersisted,
@@ -53,6 +53,38 @@ function cloneCatalog(catalog) {
 
 function cloneRoutine(routine) {
   return JSON.parse(JSON.stringify(routine));
+}
+
+/** Canonical snapshot of editable routine fields for unsaved-change checks. */
+export function routineEditSnapshot(routine) {
+  if (!routine) return "";
+  const spaceSet = new Set(Array.isArray(routine.space) ? routine.space : []);
+  const space = SPACE_OPTIONS.filter((opt) => spaceSet.has(opt));
+  return JSON.stringify({
+    title: String(routine.title ?? ""),
+    space,
+    description: String(routine.description ?? ""),
+    introCountdownEnabled: Boolean(routine.introCountdownEnabled),
+    introCountdownSec: clampCountdownSec(
+      routine.introCountdownSec,
+      DEFAULT_INTRO_COUNTDOWN_SEC
+    ),
+    introCountdownMessage: String(routine.introCountdownMessage ?? ""),
+    breaksEnabled: Boolean(routine.breaksEnabled),
+    breakSec: clampBreakSec(routine.breakSec, DEFAULT_BREAK_SEC),
+    timerSoundsEnabled:
+      routine.timerSoundsEnabled === undefined
+        ? true
+        : Boolean(routine.timerSoundsEnabled),
+    musicEnabled: Boolean(routine.musicEnabled),
+    segments: Array.isArray(routine.segments)
+      ? routine.segments.map((s) => ({
+          id: s.id,
+          label: String(s.label ?? ""),
+          durationSec: Math.max(1, Math.round(Number(s.durationSec) || 1)),
+        }))
+      : [],
+  });
 }
 
 function formatLastEdited(iso) {
@@ -158,18 +190,34 @@ function ConfirmModal({ title, body, confirmLabel, danger, onConfirm, onCancel }
  *        exercise: ±15s snap-5 (floor 1s)
  *        countdown: ±1 minute (floor ≥1 min)
  */
-function DurationField({ value, onChange, ariaLabel, mode = "exercise" }) {
+function DurationField({
+  value,
+  onChange,
+  onDirtyChange,
+  ariaLabel,
+  mode = "exercise",
+}) {
   const isCountdown = mode === "countdown";
   const [draft, setDraft] = useState(formatMmSs(value));
   const [editing, setEditing] = useState(false);
+  const onDirtyRef = useRef(onDirtyChange);
+  onDirtyRef.current = onDirtyChange;
 
   useEffect(() => {
     if (!editing) setDraft(formatMmSs(value));
   }, [value, editing]);
 
+  useEffect(
+    () => () => {
+      onDirtyRef.current?.(false);
+    },
+    []
+  );
+
   function commit(raw = draft) {
     const parsed = parseMmSs(raw);
     setEditing(false);
+    onDirtyRef.current?.(false);
     if (parsed == null) {
       setDraft(formatMmSs(value));
       return;
@@ -206,7 +254,11 @@ function DurationField({ value, onChange, ariaLabel, mode = "exercise" }) {
           autoFocus
           inputMode="numeric"
           aria-label={ariaLabel}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setDraft(next);
+            onDirtyRef.current?.(next !== formatMmSs(value));
+          }}
           onBlur={() => commit()}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -217,6 +269,7 @@ function DurationField({ value, onChange, ariaLabel, mode = "exercise" }) {
               e.preventDefault();
               setEditing(false);
               setDraft(formatMmSs(value));
+              onDirtyRef.current?.(false);
             }
             if (e.key === "ArrowUp") {
               e.preventDefault();
@@ -409,6 +462,7 @@ function EditRoutineModal({
   busy,
   error,
   onChange,
+  onDurationFieldDirty,
   onSave,
   onCancel,
 }) {
@@ -568,6 +622,9 @@ function EditRoutineModal({
                         draft.introCountdownSec || DEFAULT_INTRO_COUNTDOWN_SEC
                       }
                       ariaLabel="Pre-stream countdown duration"
+                      onDirtyChange={(dirty) =>
+                        onDurationFieldDirty?.("intro", dirty)
+                      }
                       onChange={(introCountdownSec) =>
                         patchDraft({
                           introCountdownSec:
@@ -624,6 +681,9 @@ function EditRoutineModal({
                     <DurationField
                       value={draft.breakSec || DEFAULT_BREAK_SEC}
                       ariaLabel="Break duration between exercises"
+                      onDirtyChange={(dirty) =>
+                        onDurationFieldDirty?.("break", dirty)
+                      }
                       onChange={(breakSec) =>
                         patchDraft({ breakSec: clampBreakSec(breakSec) })
                       }
@@ -735,6 +795,9 @@ function EditRoutineModal({
                     <DurationField
                       value={seg.durationSec}
                       ariaLabel={`Duration for ${seg.label}`}
+                      onDirtyChange={(dirty) =>
+                        onDurationFieldDirty?.(`seg:${seg.id}`, dirty)
+                      }
                       onChange={(durationSec) =>
                         updateSegment(seg.id, { durationSec })
                       }
@@ -832,8 +895,13 @@ function makeDuplicate(source, existingRoutines) {
 export default function Editor({ initialCatalog }) {
   const [catalog, setCatalog] = useState(() => cloneCatalog(initialCatalog));
   const [editDraft, setEditDraft] = useState(null);
+  const [editBaseline, setEditBaseline] = useState("");
+  const [dirtyDurationFields, setDirtyDurationFields] = useState(
+    () => new Set()
+  );
   const [renamingId, setRenamingId] = useState(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [unsavedListChange, setUnsavedListChange] = useState(false);
   const [menuKey, setMenuKey] = useState(null);
   const [status, setStatus] = useState({ kind: "idle", text: "" });
   const [busy, setBusy] = useState(false);
@@ -844,6 +912,44 @@ export default function Editor({ initialCatalog }) {
   const [overRoutine, setOverRoutine] = useState(null);
   const dragRoutine = useRef(null);
   const renameInputRef = useRef(null);
+
+  const handleDurationFieldDirty = useCallback((key, dirty) => {
+    setDirtyDurationFields((prev) => {
+      const has = prev.has(key);
+      if (dirty === has) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const isEditDirty =
+    Boolean(editDraft) &&
+    (Boolean(editDraft.localOnly) ||
+      routineEditSnapshot(editDraft) !== editBaseline ||
+      dirtyDurationFields.size > 0);
+  const hasLocalDrafts = catalog.routines.some((r) => Boolean(r.localOnly));
+  const isRenameDirty = Boolean(
+    renamingId &&
+      catalog.routines.some(
+        (r) => r.id === renamingId && renameDraft !== r.title
+      )
+  );
+  const hasUnsavedChanges =
+    isEditDirty || hasLocalDrafts || isRenameDirty || unsavedListChange;
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return undefined;
+    function onBeforeUnload(event) {
+      event.preventDefault();
+      // Required for Chromium/Safari to trigger the standard leave prompt.
+      event.returnValue = "";
+      return "";
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -859,13 +965,18 @@ export default function Editor({ initialCatalog }) {
   }, [renamingId]);
 
   function openEdit(routine) {
-    setEditDraft(cloneRoutine(routine));
+    const cloned = cloneRoutine(routine);
+    setEditDraft(cloned);
+    setEditBaseline(routineEditSnapshot(cloned));
+    setDirtyDurationFields(new Set());
     setEditError("");
     setMenuKey(null);
   }
 
   function closeEdit() {
     setEditDraft(null);
+    setEditBaseline("");
+    setDirtyDurationFields(new Set());
     setEditError("");
   }
 
@@ -893,10 +1004,12 @@ export default function Editor({ initialCatalog }) {
 
     if (routine.localOnly) return;
 
+    setUnsavedListChange(true);
     setBusy(true);
     try {
       const saved = await saveRoutine(toServerRoutine(updated));
       setCatalog(cloneCatalog(saved));
+      setUnsavedListChange(false);
       setToast("Saved");
     } catch (err) {
       setStatus({ kind: "err", text: err.message || "Rename failed" });
@@ -927,6 +1040,7 @@ export default function Editor({ initialCatalog }) {
       assertBreakFieldsPersisted(sent, saved);
       assertSoundFieldsPersisted(sent, saved);
       setCatalog(cloneCatalog(saved));
+      setUnsavedListChange(false);
       closeEdit();
       setStatus({ kind: "ok", text: "Saved" });
       setToast("Saved");
@@ -969,6 +1083,7 @@ export default function Editor({ initialCatalog }) {
           const saved = await deleteRoutine(routine.id);
           clearLastRoutineId(routine.id);
           setCatalog(cloneCatalog(saved));
+          setUnsavedListChange(false);
           if (editDraft?.id === routine.id) closeEdit();
           setToast("Deleted");
         } catch (err) {
@@ -1002,6 +1117,7 @@ export default function Editor({ initialCatalog }) {
     ) {
       return;
     }
+    setUnsavedListChange(true);
     setBusy(true);
     try {
       const saved = await reorderRoutines(serverIds);
@@ -1013,6 +1129,7 @@ export default function Editor({ initialCatalog }) {
           ...locals.filter((l) => !saved.routines.some((s) => s.id === l.id)),
         ],
       });
+      setUnsavedListChange(false);
     } catch (err) {
       setStatus({ kind: "err", text: err.message || "Reorder failed" });
     } finally {
@@ -1203,6 +1320,7 @@ export default function Editor({ initialCatalog }) {
           busy={busy}
           error={editError}
           onChange={setEditDraft}
+          onDurationFieldDirty={handleDurationFieldDirty}
           onSave={saveEdit}
           onCancel={closeEdit}
         />
