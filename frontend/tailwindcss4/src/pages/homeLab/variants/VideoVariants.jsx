@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   VIDEO_CHANNELS,
   dailyVideo,
   embedUrl,
+  fetchChannelVideos,
   thumbUrl,
 } from "./videoShared";
 import styles from "./VideoVariants.module.css";
@@ -14,13 +15,35 @@ function visitChannel() {
 
 function useChannel(initial) {
   const [channelId, setChannelId] = useState(() => initial ?? visitChannel());
-  const channel = VIDEO_CHANNELS.find((c) => c.id === channelId) ?? VIDEO_CHANNELS[0];
+  const [channels, setChannels] = useState(() =>
+    Object.fromEntries(VIDEO_CHANNELS.map((c) => [c.id, c])),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const live = await Promise.all(
+        VIDEO_CHANNELS.map(async (c) => [c.id, await fetchChannelVideos(c.id)]),
+      );
+      if (!cancelled) {
+        setChannels(Object.fromEntries(live));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const channel = channels[channelId] ?? VIDEO_CHANNELS[0];
   const video = useMemo(() => dailyVideo(channel), [channel]);
   return { channel, video, channelId, setChannelId };
 }
 
 function PlayPoster({ video, playlistId, title }) {
   const [playing, setPlaying] = useState(false);
+  if (!video) {
+    return <div className={styles.stage} aria-busy="true" />;
+  }
   const watchUrl = playlistId
     ? `https://www.youtube.com/watch?v=${video.id}&list=${playlistId}`
     : `https://www.youtube.com/watch?v=${video.id}`;
@@ -101,7 +124,7 @@ export function VideoMini({ title = "Sean TV", compact = false } = {}) {
         <PlayPoster video={video} playlistId={channel.playlistId} />
         <p className={styles.caption}>
           <strong className={styles.captionLabel}>Video of the day:</strong>{" "}
-          {video.title}
+          {video?.title ?? "Loading…"}
         </p>
       </div>
     </section>
