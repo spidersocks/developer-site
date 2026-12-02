@@ -21,6 +21,7 @@ import {
 } from "./routines.js";
 import {
   deleteRoutine,
+  ensureLiveToken,
   fetchCatalog,
   reorderRoutines,
   saveRoutine,
@@ -871,6 +872,13 @@ export function computeInsertAfterOrder(routines, insertedId, afterId) {
   return ids;
 }
 
+function formatWriteError(err, fallback) {
+  if (err?.status === 401) {
+    return "Editor locked — refresh and re-unlock to save changes.";
+  }
+  return err?.message || fallback;
+}
+
 export default function Editor({ initialCatalog }) {
   const [catalog, setCatalog] = useState(() => cloneCatalog(initialCatalog));
   const [editDraft, setEditDraft] = useState(null);
@@ -917,6 +925,10 @@ export default function Editor({ initialCatalog }) {
   );
   const hasUnsavedChanges =
     isEditDirty || hasLocalDrafts || isRenameDirty || unsavedListChange;
+
+  useEffect(() => {
+    ensureLiveToken({ force: true });
+  }, []);
 
   useEffect(() => {
     if (!hasUnsavedChanges) return undefined;
@@ -991,7 +1003,7 @@ export default function Editor({ initialCatalog }) {
       setUnsavedListChange(false);
       setToast("Saved");
     } catch (err) {
-      setStatus({ kind: "err", text: err.message || "Rename failed" });
+      setStatus({ kind: "err", text: formatWriteError(err, "Rename failed") });
     } finally {
       setBusy(false);
     }
@@ -1045,7 +1057,7 @@ export default function Editor({ initialCatalog }) {
       setStatus({ kind: "ok", text: "Saved" });
       setToast("Saved");
     } catch (err) {
-      setEditError(err.message || "Save failed");
+      setEditError(formatWriteError(err, "Save failed"));
     } finally {
       setBusy(false);
     }
@@ -1087,7 +1099,7 @@ export default function Editor({ initialCatalog }) {
           if (editDraft?.id === routine.id) closeEdit();
           setToast("Deleted");
         } catch (err) {
-          setStatus({ kind: "err", text: err.message || "Delete failed" });
+          setStatus({ kind: "err", text: formatWriteError(err, "Delete failed") });
         } finally {
           setBusy(false);
         }
@@ -1131,7 +1143,7 @@ export default function Editor({ initialCatalog }) {
       });
       setUnsavedListChange(false);
     } catch (err) {
-      setStatus({ kind: "err", text: err.message || "Reorder failed" });
+      setStatus({ kind: "err", text: formatWriteError(err, "Reorder failed") });
     } finally {
       setBusy(false);
     }

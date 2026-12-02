@@ -43,37 +43,75 @@ function asCatalog(data) {
   return normalizeCatalog(data);
 }
 
+async function authedRequest(path, options = {}, explicitToken = null) {
+  const token = explicitToken || (await ensureLiveToken()) || readLiveToken();
+  const buildHeaders = (tok) => ({
+    ...(options.headers || {}),
+    ...(tok ? { "X-Clozzz-Live-Token": tok } : {}),
+  });
+  try {
+    return await request(path, {
+      ...options,
+      headers: buildHeaders(token),
+    });
+  } catch (err) {
+    if (err?.status !== 401) throw err;
+    const refreshed = await ensureLiveToken({ force: true });
+    if (!refreshed || refreshed === token) {
+      throw err;
+    }
+    return await request(path, {
+      ...options,
+      headers: buildHeaders(refreshed),
+    });
+  }
+}
+
 export function fetchCatalog() {
   return request("/routines").then(asCatalog);
 }
 
-export function saveCatalog(catalog) {
-  return request("/routines", {
-    method: "PUT",
-    body: JSON.stringify(catalog),
-  }).then(asCatalog);
+export function saveCatalog(catalog, token = null) {
+  return authedRequest(
+    "/routines",
+    {
+      method: "PUT",
+      body: JSON.stringify(catalog),
+    },
+    token
+  ).then(asCatalog);
 }
 
 export function saveRoutine(routine, options = {}) {
   const afterId = options?.afterId ? String(options.afterId).trim() : "";
   const query = afterId ? `?after=${encodeURIComponent(afterId)}` : "";
-  return request(`/routines/${encodeURIComponent(routine.id)}${query}`, {
-    method: "PUT",
-    body: JSON.stringify(routine),
-  }).then(asCatalog);
+  return authedRequest(
+    `/routines/${encodeURIComponent(routine.id)}${query}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(routine),
+    },
+    options?.token || null
+  ).then(asCatalog);
 }
 
-export function deleteRoutine(id) {
-  return request(`/routines/${encodeURIComponent(id)}`, { method: "DELETE" }).then(
-    asCatalog
-  );
+export function deleteRoutine(id, token = null) {
+  return authedRequest(
+    `/routines/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    token
+  ).then(asCatalog);
 }
 
-export function reorderRoutines(ids) {
-  return request("/routines/order", {
-    method: "PUT",
-    body: JSON.stringify({ ids }),
-  }).then(asCatalog);
+export function reorderRoutines(ids, token = null) {
+  return authedRequest(
+    "/routines/order",
+    {
+      method: "PUT",
+      body: JSON.stringify({ ids }),
+    },
+    token
+  ).then(asCatalog);
 }
 
 export function fetchLive(routineKey) {
@@ -132,6 +170,15 @@ export function rememberLiveToken(token) {
   }
 }
 
+export function clearLiveToken() {
+  try {
+    sessionStorage.removeItem(LIVE_TOKEN_KEY);
+    localStorage.removeItem(LIVE_TOKEN_KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
 export function readLiveToken() {
   try {
     return (
@@ -144,10 +191,12 @@ export function readLiveToken() {
   }
 }
 
-/** Refresh live token from gate cookie when storage is empty. */
-export async function ensureLiveToken() {
-  const existing = readLiveToken();
-  if (existing) return existing;
+/** Refresh live token from gate cookie when storage is empty or force=true. */
+export async function ensureLiveToken({ force = false } = {}) {
+  if (!force) {
+    const existing = readLiveToken();
+    if (existing) return existing;
+  }
   try {
     const res = await fetch("/api/clozzz-overlay-auth", {
       headers: { Accept: "application/json" },
@@ -158,11 +207,14 @@ export async function ensureLiveToken() {
       rememberLiveToken(data.liveToken);
       return data.liveToken;
     }
-    if (data?.gate === "off") return "";
+    if (res.ok && (data?.gate === "off" || data?.unlocked === false)) {
+      clearLiveToken();
+      return "";
+    }
   } catch {
     /* ignore */
   }
-  return readLiveToken();
+  return force ? "" : readLiveToken();
 }
 
 export { API_BASE, LIVE_TOKEN_KEY };
