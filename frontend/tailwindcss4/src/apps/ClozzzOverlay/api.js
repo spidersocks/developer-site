@@ -98,6 +98,17 @@ export function setStudioChannel(routineId, token) {
   });
 }
 
+/** Remote powers OBS overlay totally off (blank/transparent) or restores idle. */
+export function setStudioPower(poweredOff, token) {
+  const headers = {};
+  if (token) headers["X-Clozzz-Live-Token"] = token;
+  return request("/studio/power", {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ poweredOff: Boolean(poweredOff) }),
+  });
+}
+
 export function postLiveCommand(routineKey, command, token, extras = {}) {
   const headers = {};
   if (token) headers["X-Clozzz-Live-Token"] = token;

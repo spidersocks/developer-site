@@ -19,9 +19,6 @@ export const SPACE_OPTIONS = ["Floor mat", "Bed", "Others"];
  *   introCountdownEnabled?: boolean,
  *   introCountdownSec?: number,
  *   introCountdownMessage?: string,
- *   streamEndedEnabled?: boolean,
- *   streamEndedSec?: number,
- *   streamEndedMessage?: string,
  *   breaksEnabled?: boolean,
  *   breakSec?: number,
  *   timerSoundsEnabled?: boolean,
@@ -102,14 +99,19 @@ export function normalizeSpace(raw) {
   return ["Others"];
 }
 
-/** Migrate legacy `intent` → `description` on read; keep stored intro/end flags. */
+/** Migrate legacy `intent` → `description` on read; drop removed streamEnded* fields. */
 export function normalizeRoutine(routine) {
   if (!routine || typeof routine !== "object") return routine;
   const description = String(
     routine.description ?? routine.intent ?? ""
   ).trim();
-  const { intent: _legacyIntent, ...rest } = routine;
-  const endedEnabled = Boolean(routine.streamEndedEnabled);
+  const {
+    intent: _legacyIntent,
+    streamEndedEnabled: _legacyEndedEnabled,
+    streamEndedSec: _legacyEndedSec,
+    streamEndedMessage: _legacyEndedMessage,
+    ...rest
+  } = routine;
   return {
     ...rest,
     description,
@@ -120,10 +122,6 @@ export function normalizeRoutine(routine) {
       DEFAULT_INTRO_COUNTDOWN_SEC
     ),
     introCountdownMessage: String(routine.introCountdownMessage || "").trim(),
-    streamEndedEnabled: endedEnabled,
-    // Soft cap only — editor no longer edits duration.
-    streamEndedSec: STREAM_ENDED_SOFT_CAP_SEC,
-    streamEndedMessage: String(routine.streamEndedMessage || "").trim(),
     breaksEnabled: Boolean(routine.breaksEnabled),
     breakSec: clampBreakSec(routine.breakSec, DEFAULT_BREAK_SEC),
     // Missing → timer cues on; music off (existing catalog). New drafts set music on.
@@ -356,12 +354,6 @@ export function blankRoutine(existing = [], overrides = {}) {
       DEFAULT_INTRO_COUNTDOWN_SEC
     ),
     introCountdownMessage: String(overrides.introCountdownMessage || "").trim(),
-    streamEndedEnabled:
-      overrides.streamEndedEnabled !== undefined
-        ? Boolean(overrides.streamEndedEnabled)
-        : true,
-    streamEndedSec: STREAM_ENDED_SOFT_CAP_SEC,
-    streamEndedMessage: String(overrides.streamEndedMessage || "").trim(),
     breaksEnabled:
       overrides.breaksEnabled !== undefined
         ? Boolean(overrides.breaksEnabled)
@@ -387,14 +379,20 @@ export function blankRoutine(existing = [], overrides = {}) {
   };
 }
 
-/** Strip client-only flags before sending to the API. */
+/** Strip client-only and removed legacy flags before sending to the API. */
 export function toServerRoutine(routine) {
-  const { localOnly, dirty, ...rest } = routine;
+  const {
+    localOnly,
+    dirty,
+    streamEndedEnabled: _legacyEndedEnabled,
+    streamEndedSec: _legacyEndedSec,
+    streamEndedMessage: _legacyEndedMessage,
+    ...rest
+  } = routine;
   return {
     ...rest,
     space: normalizeSpace(rest.space),
     introCountdownMessage: String(rest.introCountdownMessage || "").trim(),
-    streamEndedSec: STREAM_ENDED_SOFT_CAP_SEC,
     breaksEnabled: Boolean(rest.breaksEnabled),
     breakSec: clampBreakSec(rest.breakSec, DEFAULT_BREAK_SEC),
     timerSoundsEnabled:

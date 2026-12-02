@@ -595,48 +595,6 @@ function EditRoutineModal({
               <label className="ce-toggle">
                 <input
                   type="checkbox"
-                  checked={Boolean(draft.streamEndedEnabled)}
-                  onChange={(e) =>
-                    patchDraft({
-                      streamEndedEnabled: e.target.checked,
-                    })
-                  }
-                />
-                <span className="ce-toggle__ui" aria-hidden="true" />
-                <span className="ce-toggle__copy">
-                  <span className="ce-toggle__title">Stream ended graphic</span>
-                  <span className="ce-toggle__hint">
-                    Display an ended screen after the last exercise
-                  </span>
-                </span>
-              </label>
-              {draft.streamEndedEnabled ? (
-                <div className="ce-toggle-block__expand">
-                  <div className="ce-toggle-block__field ce-toggle-block__field--msg">
-                    <label
-                      className="ce-toggle-block__label"
-                      htmlFor="ce-ended-msg"
-                    >
-                      Message
-                    </label>
-                    <input
-                      id="ce-ended-msg"
-                      className="ce-toggle-block__input"
-                      value={draft.streamEndedMessage || ""}
-                      placeholder="Thanks for watching"
-                      onChange={(e) =>
-                        patchDraft({ streamEndedMessage: e.target.value })
-                      }
-                    />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="ce-toggle-block">
-              <label className="ce-toggle">
-                <input
-                  type="checkbox"
                   checked={Boolean(draft.breaksEnabled)}
                   onChange={(e) =>
                     patchDraft({

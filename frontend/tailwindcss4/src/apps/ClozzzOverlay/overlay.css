@@ -118,6 +118,11 @@ html.clozzz-stage-remote #root {
   transform: none;
 }
 
+.clozzz-overlay--off {
+  background: transparent !important;
+  pointer-events: none;
+}
+
 .clozzz-overlay--picker {
   pointer-events: auto;
   display: flex;
@@ -1124,6 +1129,40 @@ html.clozzz-stage-remote #root {
   color: var(--clozzz-cream-faint);
 }
 
+.clozzz-remote__btn--power {
+  min-height: 3.85rem;
+  font-size: 1.1rem;
+  font-weight: 650;
+  background: rgba(196, 75, 79, 0.12);
+  border-color: rgba(196, 75, 79, 0.38);
+  color: #f3c4c6;
+}
+
+.clozzz-remote__btn--power:hover:not(:disabled) {
+  background: rgba(196, 75, 79, 0.22);
+  border-color: rgba(240, 138, 106, 0.6);
+}
+
+.clozzz-remote__btn--power.is-armed {
+  background: rgba(196, 75, 79, 0.42);
+  border-color: rgba(240, 138, 106, 0.9);
+  color: #fff3f2;
+  box-shadow: 0 0 0 2px rgba(240, 138, 106, 0.25);
+}
+
+.clozzz-remote__power-status {
+  margin: 0.25rem 0 0;
+  padding: 0.9rem 1rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(243, 234, 215, 0.16);
+  background: rgba(22, 14, 44, 0.65);
+  color: var(--clozzz-cream-faint);
+  font-size: 1.05rem;
+  font-weight: 650;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
 .clozzz-remote__section {
   margin: 0.45rem 0 0;
   font-size: 0.85rem;
@@ -1344,8 +1383,16 @@ html.clozzz-stage-remote #root {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
   }
 
-  .clozzz-remote__btn--ghost {
+  .clozzz-remote__btn--ghost,
+  .clozzz-remote__btn--power {
     min-height: 1.85rem;
+    font-size: 0.75rem;
+  }
+
+  .clozzz-remote__power-status {
+    margin: 0.1rem 0 0;
+    padding: 0.45rem 0.6rem;
+    border-radius: 0.5rem;
     font-size: 0.75rem;
   }
 
@@ -1560,9 +1607,16 @@ html.clozzz-stage-remote #root {
     font-size: 1.35rem;
   }
 
-  .clozzz-remote__btn--ghost {
+  .clozzz-remote__btn--ghost,
+  .clozzz-remote__btn--power {
     min-height: 3rem;
     font-size: 1rem;
+  }
+
+  .clozzz-remote__power-status {
+    font-size: 0.98rem;
+    padding: 0.75rem 1rem;
+    border-radius: 0.75rem;
   }
 
   .clozzz-remote__label {

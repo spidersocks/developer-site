@@ -6,12 +6,18 @@ import {
   postLiveCommand,
   readLiveToken,
   setStudioChannel,
+  setStudioPower,
 } from "./api.js";
+import { DEFAULT_CUE_VOLUME } from "./ambientMusic.js";
 
 /** Match OBS overlay cadence — peer remotes should converge within ~0.5–1s. */
 const POLL_MS = 400;
 /** Ignore studio channel yank-back while our own switch PUT is in flight. */
 const CHANNEL_INTENT_MS = 1500;
+/** Ignore stale power-state polls while our own PUT /studio/power is in flight. */
+const POWER_INTENT_MS = 1500;
+/** Auto-disarm "Press again to power off overlay" if unconfirmed. */
+const POWER_CONFIRM_TIMEOUT_MS = 5000;
 const PULL_THRESHOLD_PX = 72;
 const LAST_ROUTINE_KEY = "clozzz_last_routine_id";
 const REMOTE_HOME = "/clozzz-remote";
@@ -33,17 +39,21 @@ function snapUpdatedAt(snap) {
   return 0;
 }
 
-const CUE_VOLUME_KEY = "clozzz_cue_volume";
+// Versioned key so browsers recalibrate to DEFAULT_CUE_VOLUME (65% → ~0.13 gain)
+// rather than inheriting old pre-curve 13% values.
+const CUE_VOLUME_KEY = "clozzz_cue_volume_v2";
 const CUE_MUTED_KEY = "clozzz_cue_muted";
 
 function readStoredCueVolume() {
   try {
     const raw = localStorage.getItem(CUE_VOLUME_KEY);
-    if (raw == null) return 0.75;
+    if (raw == null) return DEFAULT_CUE_VOLUME;
     const n = Number(raw);
-    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.75;
+    return Number.isFinite(n)
+      ? Math.max(0, Math.min(1, n))
+      : DEFAULT_CUE_VOLUME;
   } catch {
-    return 0.75;
+    return DEFAULT_CUE_VOLUME;
   }
 }
 
@@ -213,6 +223,10 @@ export default function Remote({
   /** Local cue audio UI — wins over poll while dragging or a set_cue_audio is in flight. */
   const [uiCueVolume, setUiCueVolume] = useState(readStoredCueVolume);
   const [uiCueMuted, setUiCueMuted] = useState(readStoredCueMuted);
+  /** OBS overlay power state — synced from /studio/display with local intent guard. */
+  const [poweredOff, setPoweredOff] = useState(false);
+  /** Two-tap accidental-press guard for powering off the overlay. */
+  const [powerConfirmArmed, setPowerConfirmArmed] = useState(false);
   const touchStart = useRef({ x: 0, y: 0, t: 0 });
   const samples = useRef([]);
   const gesture = useRef(null); // null | "pull" | "swipe" | "ignore"
@@ -230,6 +244,8 @@ export default function Remote({
   /** Bumps on each local cue edit; 0 when idle / synced. */
   const cueAudioGenRef = useRef(0);
   const channelIntentRef = useRef({ id: null, at: 0 });
+  const powerIntentRef = useRef({ value: null, at: 0 });
+  const powerArmTimerRef = useRef(null);
   /** True when this remote should claim studio (mount / local swipe); false after peer follow. */
   const claimStudioRef = useRef(true);
   const studioPutGenRef = useRef(0);
@@ -309,6 +325,17 @@ export default function Remote({
 
       const active = display?.activeRoutineId || null;
       const now = Date.now();
+      const serverPoweredOff = Boolean(display?.poweredOff);
+      const powerIntent = powerIntentRef.current;
+      const powerIntentFresh =
+        powerIntent.value !== null && now - powerIntent.at < POWER_INTENT_MS;
+      if (!powerIntentFresh) {
+        setPoweredOff(serverPoweredOff);
+      } else if (serverPoweredOff === powerIntent.value) {
+        powerIntentRef.current = { value: null, at: 0 };
+        setPoweredOff(serverPoweredOff);
+      }
+
       const intent = channelIntentRef.current;
       const intentFresh =
         Boolean(intent.id) && now - intent.at < CHANNEL_INTENT_MS;
@@ -497,13 +524,40 @@ export default function Remote({
   useEffect(
     () => () => {
       if (settleTimer.current) window.clearTimeout(settleTimer.current);
+      if (powerArmTimerRef.current) {
+        window.clearTimeout(powerArmTimerRef.current);
+      }
     },
     []
   );
 
+  const disarmPowerConfirm = useCallback(() => {
+    if (powerArmTimerRef.current) {
+      window.clearTimeout(powerArmTimerRef.current);
+      powerArmTimerRef.current = null;
+    }
+    setPowerConfirmArmed(false);
+  }, []);
+
+  const armPowerConfirm = useCallback(() => {
+    if (powerArmTimerRef.current) {
+      window.clearTimeout(powerArmTimerRef.current);
+    }
+    setPowerConfirmArmed(true);
+    powerArmTimerRef.current = window.setTimeout(() => {
+      powerArmTimerRef.current = null;
+      setPowerConfirmArmed(false);
+    }, POWER_CONFIRM_TIMEOUT_MS);
+  }, []);
+
+  useEffect(() => {
+    disarmPowerConfirm();
+  }, [sessionKey, poweredOff, disarmPowerConfirm]);
+
   const applyChannel = useCallback(
     (id) => {
       if (!id || id === sessionKey) return;
+      disarmPowerConfirm();
       claimStudioRef.current = true;
       desiredStudioRef.current = id;
       channelIntentRef.current = { id, at: Date.now() };
@@ -515,7 +569,7 @@ export default function Remote({
         onChannelChange(id);
       }
     },
-    [sessionKey, onChannelChange]
+    [sessionKey, onChannelChange, disarmPowerConfirm]
   );
 
   const switchChannel = useCallback(
@@ -566,6 +620,7 @@ export default function Remote({
    */
   const liveStatus = live?.status || "idle";
   const swipeLocked =
+    poweredOff ||
     liveStatus === "running" ||
     liveStatus === "paused" ||
     liveStatus === "break" ||
@@ -715,6 +770,7 @@ export default function Remote({
   };
 
   const send = async (command, extras = {}) => {
+    disarmPowerConfirm();
     const busyKey = extras._busyKey || command;
     const skipBusy = Boolean(extras._skipBusy);
     const expectedKey = sessionKey;
@@ -735,6 +791,44 @@ export default function Remote({
       return false;
     } finally {
       if (!skipBusy) setBusyCmd(null);
+    }
+  };
+
+  const togglePower = async (nextOff) => {
+    const targetOff = Boolean(nextOff);
+    disarmPowerConfirm();
+    setBusyCmd("power");
+    setError("");
+    setPoweredOff(targetOff);
+    powerIntentRef.current = { value: targetOff, at: Date.now() };
+    try {
+      const token = (await ensureLiveToken()) || readLiveToken();
+      const res = await setStudioPower(targetOff, token);
+      const confirmed = Boolean(res?.poweredOff);
+      setPoweredOff(confirmed);
+      if (res?.live) {
+        applyLiveSnap(res.live, sessionKey);
+      }
+      return true;
+    } catch (e) {
+      powerIntentRef.current = { value: null, at: 0 };
+      setPoweredOff(!targetOff);
+      if (e.status === 401) {
+        setError("Live control locked — re-unlock this device, then try again.");
+      } else {
+        setError(e.message || "Could not update overlay power");
+      }
+      return false;
+    } finally {
+      setBusyCmd(null);
+    }
+  };
+
+  const onPowerOffClick = () => {
+    if (powerConfirmArmed) {
+      togglePower(true);
+    } else {
+      armPowerConfirm();
     }
   };
 
@@ -856,6 +950,36 @@ export default function Remote({
    */
   const renderControls = (interactive) => {
     const off = !interactive;
+    if (poweredOff) {
+      return (
+        <div
+          className={`clozzz-remote__pad${off ? " clozzz-remote__pad--peer" : ""}`}
+          aria-hidden={off || undefined}
+        >
+          <p className="clozzz-remote__power-status" role="status">
+            Overlay powered off
+          </p>
+          <button
+            type="button"
+            className="clozzz-remote__btn clozzz-remote__btn--primary"
+            disabled={off || isBusy("power")}
+            onClick={() => togglePower(false)}
+            tabIndex={off ? -1 : undefined}
+          >
+            Power on overlay
+          </button>
+        </div>
+      );
+    }
+
+    const canTriggerStreamEnded =
+      !inCountdown &&
+      !inStreamEnded &&
+      !introHeld &&
+      status !== "done" &&
+      status !== "running" &&
+      !(inBreak && !breakPaused);
+
     return (
       <div
         className={`clozzz-remote__pad${off ? " clozzz-remote__pad--peer" : ""}`}
@@ -897,11 +1021,32 @@ export default function Remote({
             <button
               type="button"
               className="clozzz-remote__btn clozzz-remote__btn--primary"
+              disabled={off || noLive || isBusy("skip_stream_ended")}
+              onClick={() => send("skip_stream_ended")}
+              tabIndex={off ? -1 : undefined}
+            >
+              Dismiss ended screen
+            </button>
+            <button
+              type="button"
+              className="clozzz-remote__btn"
               disabled={off || noLive || isBusy("restart")}
               onClick={() => send("restart")}
               tabIndex={off ? -1 : undefined}
             >
-              Dismiss ended screen
+              Restart
+            </button>
+          </>
+        ) : status === "done" ? (
+          <>
+            <button
+              type="button"
+              className="clozzz-remote__btn clozzz-remote__btn--primary"
+              disabled={off || noLive || isBusy("start_stream_ended")}
+              onClick={() => send("start_stream_ended")}
+              tabIndex={off ? -1 : undefined}
+            >
+              Start end-of-stream
             </button>
             <button
               type="button"
@@ -929,9 +1074,7 @@ export default function Remote({
                 <button
                   type="button"
                   className="clozzz-remote__btn"
-                  disabled={
-                    off || noLive || status === "done" || isBusy("back")
-                  }
+                  disabled={off || noLive || isBusy("back")}
                   onClick={() => send("back")}
                   tabIndex={off ? -1 : undefined}
                 >
@@ -940,9 +1083,7 @@ export default function Remote({
                 <button
                   type="button"
                   className="clozzz-remote__btn"
-                  disabled={
-                    off || noLive || status === "done" || isBusy("skip")
-                  }
+                  disabled={off || noLive || isBusy("skip")}
                   onClick={() => send("skip")}
                   tabIndex={off ? -1 : undefined}
                 >
@@ -1004,10 +1145,10 @@ export default function Remote({
           </label>
         </div>
 
+        <p className="clozzz-remote__section">Overlay</p>
         {/* Hide/Show + Reset only while paused — avoids accidental taps mid-run. */}
         {status === "paused" || breakPaused ? (
           <>
-            <p className="clozzz-remote__section">Overlay</p>
             <button
               type="button"
               className="clozzz-remote__btn"
@@ -1036,6 +1177,31 @@ export default function Remote({
             </button>
           </>
         ) : null}
+        {canTriggerStreamEnded ? (
+          <button
+            type="button"
+            className="clozzz-remote__btn clozzz-remote__btn--ghost"
+            disabled={off || noLive || isBusy("start_stream_ended")}
+            onClick={() => send("start_stream_ended")}
+            tabIndex={off ? -1 : undefined}
+          >
+            Start end-of-stream
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={`clozzz-remote__btn clozzz-remote__btn--power${
+            powerConfirmArmed ? " is-armed" : ""
+          }`}
+          disabled={off || isBusy("power")}
+          onClick={onPowerOffClick}
+          aria-live="polite"
+          tabIndex={off ? -1 : undefined}
+        >
+          {powerConfirmArmed
+            ? "Press again to power off overlay"
+            : "Power off overlay"}
+        </button>
       </div>
     );
   };

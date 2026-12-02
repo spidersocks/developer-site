@@ -33,12 +33,59 @@ export const AMBIENT_TRACKS = [
 ];
 
 /**
- * Music peak as a fraction of remote timer (cue) volume.
- * Beeps stay at full timer volume; music must never exceed this ratio.
+ * Default remote slider position (0–1).
+ * Calibrated so 65% (mid/high slider) maps to linear gain ~0.13 — the ideal
+ * stream loudness measured on SEAN's first stream.
+ */
+export const DEFAULT_CUE_VOLUME = 0.65;
+/**
+ * Gain ceiling at slider = 100% (~−6.6 dB below full scale).
+ * Keeps max output loud (+11.2 dB above ideal stream) without clipping ears.
+ */
+export const CUE_GAIN_CEILING = 0.47;
+/**
+ * Perceptual dB slope: 3.2 dB per 10% slider step across 10–100% (28.8 dB span).
+ * Below 10%, tapers linearly to true silence (0) at 0%.
+ */
+export const CUE_DB_PER_UNIT = 32;
+
+/**
+ * Map remote volume slider (0–1) to Web Audio linear gain for timer beeps.
+ * Exponential dB-linear curve across 10–100% so every 10% step feels evenly
+ * spaced (~3.2 dB), with 65% landing at ~0.130 linear gain.
+ *
+ * @param {number | null | undefined} slider
+ * @returns {number}
+ */
+export function sliderToCueGain(slider) {
+  const raw = Number(slider);
+  const s = Number.isFinite(raw)
+    ? Math.max(0, Math.min(1, raw))
+    : DEFAULT_CUE_VOLUME;
+  if (s <= 0) return 0;
+  if (s < 0.1) {
+    const atTen = CUE_GAIN_CEILING * Math.pow(10, -(CUE_DB_PER_UNIT * 0.9) / 20);
+    return atTen * (s / 0.1);
+  }
+  return CUE_GAIN_CEILING * Math.pow(10, -(CUE_DB_PER_UNIT * (1 - s)) / 20);
+}
+
+/**
+ * Music peak as a fraction of calibrated timer (cue) gain.
+ * Beeps stay at full calibrated cue gain; music stays ~15% of timer peak.
  */
 export const MUSIC_TO_TIMER_RATIO = 0.15;
 /** @deprecated Use MUSIC_TO_TIMER_RATIO — kept for older call sites. */
 export const MUSIC_BASE_GAIN = MUSIC_TO_TIMER_RATIO;
+
+/**
+ * Map remote volume slider (0–1) to Web Audio linear gain for ambient music.
+ * @param {number | null | undefined} slider
+ * @returns {number}
+ */
+export function sliderToMusicGain(slider) {
+  return sliderToCueGain(slider) * MUSIC_TO_TIMER_RATIO;
+}
 /** Brief duck while Mixkit timer cue peaks (so beeps stay clear). */
 export const MUSIC_CUE_DUCK = 0.45;
 /**
@@ -108,7 +155,7 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
   /** @type {AudioBuffer | null} */
   let currentBuf = null;
   let wanted = false;
-  let volume = MUSIC_TO_TIMER_RATIO;
+  let volume = sliderToMusicGain(DEFAULT_CUE_VOLUME);
   let duck = 1;
   let playing = false;
   /** Transport paused (routine/break pause) — keep playlist + buffer offset. */
@@ -602,7 +649,7 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
       const n = Number(next);
       volume = Number.isFinite(n)
         ? Math.max(0, Math.min(1, n))
-        : MUSIC_TO_TIMER_RATIO;
+        : sliderToMusicGain(DEFAULT_CUE_VOLUME);
       ensureGraph();
       applyGain();
     },

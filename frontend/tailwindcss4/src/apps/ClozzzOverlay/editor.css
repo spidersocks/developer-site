@@ -516,7 +516,6 @@
   border-top: 1px solid var(--ce-line);
 }
 
-.ce-toggle-block__expand--ended,
 .ce-toggle-block__expand--intro {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
@@ -573,7 +572,6 @@
 }
 
 @media (max-width: 520px) {
-  .ce-toggle-block__expand--ended,
   .ce-toggle-block__expand--intro {
     grid-template-columns: 1fr;
   }

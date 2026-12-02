@@ -2,16 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   FALLBACK_CATALOG,
   findSessionIn,
-  formatDuration,
   normalizeCatalog,
-  sessionTotalSec,
 } from "./routines.js";
 import {
   createAmbientPlaylist,
+  DEFAULT_CUE_VOLUME,
   MUSIC_CUE_DUCK,
   MUSIC_SCHEDULE_AHEAD_SEC,
-  MUSIC_TO_TIMER_RATIO,
   musicWantedForStatus,
+  sliderToCueGain,
+  sliderToMusicGain,
 } from "./ambientMusic.js";
 import {
   ensureLiveToken,
@@ -258,6 +258,17 @@ function SessionNotFound({ keyTried }) {
         </p>
       </div>
     </div>
+  );
+}
+
+/** Completely blank/transparent OBS canvas when powered off from remote. */
+function PoweredOffOverlay() {
+  useStageClass(null);
+  return (
+    <div
+      className="clozzz-overlay clozzz-overlay--live clozzz-overlay--off"
+      aria-hidden="true"
+    />
   );
 }
 
@@ -780,7 +791,7 @@ function useSegmentEndCue(live, remainingSec) {
 
     const ctx = new AC();
     const gain = ctx.createGain();
-    gain.gain.value = 0.75;
+    gain.gain.value = sliderToCueGain(DEFAULT_CUE_VOLUME);
     gain.connect(ctx.destination);
     ctxRef.current = ctx;
     gainRef.current = gain;
@@ -856,10 +867,11 @@ function useSegmentEndCue(live, remainingSec) {
     const gain = gainRef.current;
     if (!gain) return;
     const muted = Boolean(live?.cueMuted);
-    const vol =
-      typeof live?.cueVolume === "number" ? live.cueVolume : 0.75;
-    const nextVol = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.75));
-    gain.gain.value = muted ? 0 : nextVol > 0 ? nextVol : 0.75;
+    const slider =
+      typeof live?.cueVolume === "number"
+        ? live.cueVolume
+        : DEFAULT_CUE_VOLUME;
+    gain.gain.value = muted ? 0 : sliderToCueGain(slider);
   }, [live?.cueVolume, live?.cueMuted]);
 
   useEffect(() => {
@@ -1100,14 +1112,12 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
         ? Boolean(live.musicEnabled)
         : Boolean(session?.musicEnabled);
     const muted = Boolean(live?.cueMuted);
-    const cueVol =
-      typeof live?.cueVolume === "number" ? live.cueVolume : 0.75;
-    const timerVol = Math.max(
-      0,
-      Math.min(1, Number.isFinite(cueVol) ? cueVol : 0.75)
-    );
-    // Beeps use full timerVol; music never exceeds this fixed fraction.
-    const musicPeak = timerVol * MUSIC_TO_TIMER_RATIO;
+    const slider =
+      typeof live?.cueVolume === "number"
+        ? live.cueVolume
+        : DEFAULT_CUE_VOLUME;
+    // Calibrated exponential curve; music stays ~15% of timer beep peak.
+    const musicPeak = sliderToMusicGain(slider);
     const status = live?.status;
     const introConsumed = Boolean(live?.introConsumed);
     // Break-held = paused mid-break (status still "break", no breakStartedAtMs).
@@ -1118,7 +1128,7 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     // Always countdown-end start (CSS-46); musicScope from API is ignored.
     const inScope = musicWantedForStatus(status, { introConsumed });
     const wanted =
-      musicOn && !muted && timerVol > 0 && inScope;
+      musicOn && !muted && musicPeak > 0 && inScope;
 
     const timerSounds =
       live?.timerSoundsEnabled === undefined
@@ -1138,7 +1148,7 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     player.setDuck(inCueWindow ? MUSIC_CUE_DUCK : 1);
 
     // Decode ahead while idle/countdown so the first frame is not delayed.
-    if (musicOn && !muted && timerVol > 0) {
+    if (musicOn && !muted && musicPeak > 0) {
       player.warm();
     }
 
@@ -1151,7 +1161,7 @@ function useAmbientMusic(live, remainingSec, session, phase = {}) {
     if (
       musicOn &&
       !muted &&
-      timerVol > 0 &&
+      musicPeak > 0 &&
       !livePaused &&
       inCountdown &&
       !countdownHeld &&
@@ -1305,7 +1315,6 @@ function RunningOverlay({ session, sessionKey }) {
       <StreamEndedStage
         elapsedSec={(derived.elapsedMs || 0) / 1000}
         title={live?.title || session.title || session.name}
-        message={live?.streamEndedMessage}
       />
     );
   }
@@ -1317,7 +1326,7 @@ function RunningOverlay({ session, sessionKey }) {
   const nextCue = onBreak
     ? derived.currentLabel || current?.label || live?.currentLabel || "…"
     : next?.label || "Finish";
-  const timerText = done ? "0:00" : formatClock(remainingSec);
+  const timerText = formatClock(remainingSec);
 
   return (
     <div className="clozzz-overlay clozzz-overlay--live" aria-live="polite">
@@ -1325,46 +1334,26 @@ function RunningOverlay({ session, sessionKey }) {
         <BrandLockup quiet iconOnly />
       </header>
 
-      {chromeVisible ? (
+      {/* Done collapses immediately to moon-only logo (matches post-countdown idle). */}
+      {chromeVisible && !done ? (
         <section className="clozzz-corner clozzz-corner--bl clozzz-current-panel">
-          {done ? (
-            <>
-              <div className="clozzz-move-copy">
-                <p className="clozzz-exercise-count">
-                  {segments.length} exercises ·{" "}
-                  {formatDuration(sessionTotalSec({ segments }))}
-                </p>
-                <h1 className="clozzz-current">Routine complete</h1>
-              </div>
-              <span
-                className={`clozzz-card-timer clozzz-card-timer--${band}`}
-                style={{ "--clozzz-timer-p": 1 }}
-              >
-                <TimerProgressRing progress={1} />
-                <span className="clozzz-card-timer__digits">{timerText}</span>
-              </span>
-            </>
-          ) : (
-            <>
-              <div className="clozzz-move-copy">
-                <p className="clozzz-exercise-count">
-                  {onBreak
-                    ? `Break · up next ${index + 1} of ${segments.length}`
-                    : `Exercise ${index + 1} of ${segments.length}`}
-                  {derived.paused ? " · Paused" : ""}
-                </p>
-                <CrossfadeTitle text={moveLabel} />
-                <p className="clozzz-up-next">Next: {nextCue}</p>
-              </div>
-              <span
-                className={`clozzz-card-timer clozzz-card-timer--${band}${armed ? " is-armed" : ""}${derived.paused ? " is-paused" : ""}${onBreak ? " is-break" : ""}`}
-                style={{ "--clozzz-timer-p": elapsedFrac }}
-              >
-                <TimerProgressRing progress={elapsedFrac} />
-                <span className="clozzz-card-timer__digits">{timerText}</span>
-              </span>
-            </>
-          )}
+          <div className="clozzz-move-copy">
+            <p className="clozzz-exercise-count">
+              {onBreak
+                ? `Break · up next ${index + 1} of ${segments.length}`
+                : `Exercise ${index + 1} of ${segments.length}`}
+              {derived.paused ? " · Paused" : ""}
+            </p>
+            <CrossfadeTitle text={moveLabel} />
+            <p className="clozzz-up-next">Next: {nextCue}</p>
+          </div>
+          <span
+            className={`clozzz-card-timer clozzz-card-timer--${band}${armed ? " is-armed" : ""}${derived.paused ? " is-paused" : ""}${onBreak ? " is-break" : ""}`}
+            style={{ "--clozzz-timer-p": elapsedFrac }}
+          >
+            <TimerProgressRing progress={elapsedFrac} />
+            <span className="clozzz-card-timer__digits">{timerText}</span>
+          </span>
         </section>
       ) : null}
     </div>
@@ -1507,6 +1496,10 @@ function OpenDisplayApp() {
     return <div className="clozzz-overlay clozzz-overlay--live" aria-busy="true" />;
   }
 
+  if (payload.poweredOff) {
+    return <PoweredOffOverlay />;
+  }
+
   const rid = payload.activeRoutineId;
   const routine = payload.routine;
   if (!rid || !routine) {
@@ -1520,8 +1513,6 @@ function OpenDisplayApp() {
     introCountdownEnabled: Boolean(routine.introCountdownEnabled),
     introCountdownSec: routine.introCountdownSec,
     introCountdownMessage: routine.introCountdownMessage || "",
-    streamEndedEnabled: Boolean(routine.streamEndedEnabled),
-    streamEndedMessage: routine.streamEndedMessage || "",
     breaksEnabled: Boolean(routine.breaksEnabled),
     breakSec: routine.breakSec,
     timerSoundsEnabled:
