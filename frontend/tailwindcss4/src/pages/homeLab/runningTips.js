@@ -18,4 +18,5 @@ export const runningTips = [
   "Lane 1 of a running track is for fast running: the outer lanes are where you jog or walk.",
   "If you feel any sharp pain anywhere, STOP!!",
   "Make sure you warm up before stretching!",
+  "Knee pain after running can sometimes be coming from a tight hip, so don't neglect hip mobility!",
 ];

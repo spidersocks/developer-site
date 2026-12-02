@@ -1,4 +1,42 @@
+/**
+ * Convert a Hong Kong wall-clock time to the visitor's local clock.
+ * HKT is permanently UTC+8 (no DST) — build the instant in UTC explicitly
+ * so SSR hosts / odd Date parsers can't treat 11:00 as GMT.
+ */
+export function localTimeFromHkt(hour = 11, minute = 0) {
+  const hh = String(hour).padStart(2, "0");
+  const mm = String(minute).padStart(2, "0");
+  // 11:00 HKT == 03:00 UTC on the same calendar day.
+  const ref = new Date(Date.UTC(2026, 0, 5, hour - 8, minute, 0));
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    }).format(ref);
+  } catch {
+    return `${hh}:${mm} HKT`;
+  }
+}
+
+export function projectDescription(project) {
+  if (typeof project.descriptionFn === "function") {
+    return project.descriptionFn();
+  }
+  return project.description ?? "";
+}
+
 export const projects = [
+  {
+    title: "Before-Bed Exercise",
+    short: "Before-Bed Exercise",
+    descriptionFn: () =>
+      `Evening exercise routines designed to help sleep. Streamed on YouTube and Twitch Monday to Friday, ${localTimeFromHkt(11, 0)}.`,
+    link: "https://www.twitch.tv/clozzz_sleep",
+    badge: "Livestream",
+    date: "Dec 2026",
+    preview: "/projects/before-bed-exercise/preview.png",
+  },
   {
     title: "Clozzz Sleep Series",
     short: "Sleep Series",
@@ -8,7 +46,6 @@ export const projects = [
     badge: "Video",
     date: "July 2026",
     preview: "/projects/clozzz-sleep-series/preview.png",
-    previewPosition: "bottom",
   },
   {
     title: "Clozzz",
@@ -51,8 +88,8 @@ export const projects = [
     preview: "/projects/pokemon/preview.jpg",
   },
   {
-    title: "800m Calculator",
-    short: "800m race & training splits",
+    title: "800m race & training calc.",
+    short: "800m race & training calc.",
     description:
       "Plan training and race splits for the 800 meters. Used by runners and coaches.",
     link: "/en/800m-calculator",

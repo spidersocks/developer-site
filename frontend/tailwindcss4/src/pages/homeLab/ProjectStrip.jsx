@@ -5,6 +5,8 @@ import styles from "./Home2.module.css";
 const AUTO_MS = 4800;
 const PAUSE_MS = 8000;
 const MQ = "(max-width: 960px)";
+/** Desktop “More projects” page size (3DS-style home pages). */
+const PAGE_SIZE = 4;
 
 function ProjectDots({ count, active, onGo, onInteract }) {
   if (count < 2) return null;
@@ -35,12 +37,12 @@ function ProjectDots({ count, active, onGo, onInteract }) {
   );
 }
 
-function ProjectCard({ project, focused, onDragClick }) {
+function ProjectCard({ project, focused, onDragClick, className = "" }) {
   return (
     <a
       className={`${styles.projectCard} ${
         focused ? styles.projectCardOn : styles.projectCardOff
-      }`}
+      } ${className}`.trim()}
       href={project.link}
       draggable={false}
       {...openProps(project.link)}
@@ -52,10 +54,131 @@ function ProjectCard({ project, focused, onDragClick }) {
   );
 }
 
+/** Standalone Wii Menu page arrow (sprite only — no pill/container). */
+function NdsPageArrow({ direction, onClick, label }) {
+  const isNext = direction === "next";
+  return (
+    <button
+      type="button"
+      className={`${styles.ndsArrow} ${
+        isNext ? styles.ndsArrowNext : styles.ndsArrowPrev
+      }`}
+      onClick={onClick}
+      aria-label={label}
+    >
+      <img
+        className={styles.ndsArrowFace}
+        src={isNext ? "/plaza/wii-arrow-right.png" : "/plaza/wii-arrow-left.png"}
+        alt=""
+        draggable={false}
+        width={22}
+        height={46}
+      />
+    </button>
+  );
+}
+
+function DesktopPager({ projects }) {
+  const pages = [];
+  for (let i = 0; i < projects.length; i += PAGE_SIZE) {
+    pages.push(projects.slice(i, i + PAGE_SIZE));
+  }
+  const pageCount = pages.length;
+  const [page, setPage] = useState(0);
+  const [animating, setAnimating] = useState(false);
+  const locked = useRef(false);
+
+  const go = (next) => {
+    if (pageCount < 2 || locked.current) return;
+    const clamped = Math.max(0, Math.min(pageCount - 1, next));
+    if (clamped === page) return;
+    locked.current = true;
+    setAnimating(true);
+    setPage(clamped);
+    window.setTimeout(() => {
+      locked.current = false;
+      setAnimating(false);
+    }, 620);
+  };
+
+  if (pageCount <= 1) {
+    return (
+      <div className={styles.projectRow}>
+        {projects.map((project) => (
+          <a
+            key={project.title}
+            className={`${styles.wiiHover} ${styles.projectCard}`}
+            href={project.link}
+            {...openProps(project.link)}
+          >
+            <img src={project.preview} alt="" />
+            <strong>{project.short || project.title}</strong>
+          </a>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`${styles.ndsPager}${animating ? ` ${styles.ndsPagerBusy}` : ""}`}
+      style={{ "--nds-page": page }}
+    >
+      <div className={styles.ndsViewport}>
+        <div className={styles.ndsTrack}>
+          {pages.map((chunk, pageIndex) => {
+            const hasPrev = pageIndex > 0;
+            const hasNext = pageIndex < pageCount - 1;
+            return (
+              <div
+                key={pageIndex}
+                className={[
+                  styles.ndsPage,
+                  hasPrev ? styles.ndsPageHasPrev : "",
+                  hasNext ? styles.ndsPageHasNext : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-hidden={pageIndex !== page}
+              >
+                {chunk.map((project) => (
+                  <a
+                    key={project.title}
+                    className={`${styles.wiiHover} ${styles.projectCard}`}
+                    href={project.link}
+                    tabIndex={pageIndex === page ? 0 : -1}
+                    {...openProps(project.link)}
+                  >
+                    <img src={project.preview} alt="" />
+                    <strong>{project.short || project.title}</strong>
+                  </a>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {page > 0 ? (
+        <NdsPageArrow
+          direction="prev"
+          label="Previous projects"
+          onClick={() => go(page - 1)}
+        />
+      ) : null}
+      {page < pageCount - 1 ? (
+        <NdsPageArrow
+          direction="next"
+          label="More projects"
+          onClick={() => go(page + 1)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 /**
- * Desktop: static grid.
- * Mobile: triple-strip loop. Wrap snap disables ALL transitions so the
- * clone→real jump is invisible (same neighbors, same focus look).
+ * Desktop: 3DS-style paged grid (4 + page arrow).
+ * Mobile: triple-strip loop carousel.
  */
 export default function ProjectStrip({ projects }) {
   const n = projects.length;
@@ -118,7 +241,6 @@ export default function ProjectStrip({ projects }) {
       lockedRef.current = false;
       return;
     }
-    // Freeze every transition, jump index, then thaw — no focus/scale blink.
     setNoMotion(true);
     requestAnimationFrame(() => {
       trackRef.current = settled;
@@ -154,7 +276,6 @@ export default function ProjectStrip({ projects }) {
     trackRef.current = nextTrack;
     setTrack(nextTrack);
 
-    // Fallback if transitionend doesn’t fire (tab background, reduced motion)
     window.clearTimeout(fallbackTimer.current);
     fallbackTimer.current = window.setTimeout(() => {
       if (pendingNormalize.current == null) {
@@ -165,7 +286,6 @@ export default function ProjectStrip({ projects }) {
     }, 900);
   };
 
-  // After the slide animation finishes, silently re-seat if we landed on a clone
   useEffect(() => {
     if (!isMobile) return undefined;
     const el = trackElRef.current;
@@ -305,21 +425,7 @@ export default function ProjectStrip({ projects }) {
   };
 
   if (!isMobile) {
-    return (
-      <div className={styles.projectRow}>
-        {projects.map((project) => (
-          <a
-            key={project.title}
-            className={`${styles.wiiHover} ${styles.projectCard}`}
-            href={project.link}
-            {...openProps(project.link)}
-          >
-            <img src={project.preview} alt="" />
-            <strong>{project.short || project.title}</strong>
-          </a>
-        ))}
-      </div>
-    );
+    return <DesktopPager projects={projects} />;
   }
 
   const frozen = dragging || noMotion;

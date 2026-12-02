@@ -1,5 +1,5 @@
 import { useLayoutEffect, useEffect, useRef, useState } from "react";
-import { openProps, projects } from "./projects";
+import { openProps, projectDescription, projects } from "./projects";
 import { lifeEvents } from "./life";
 import { clockText } from "./shared/plazaMeta";
 import { AnalogCounter } from "./shared/AnalogCounter";
@@ -132,6 +132,14 @@ export default function Home2() {
   const timelinePinnedRef = useRef(true);
   const featured = projects[0];
   const rest = projects.slice(1);
+  // Resolve stream time on the client so we use the visitor's timezone, not the host's.
+  const [featuredBlurb, setFeaturedBlurb] = useState(
+    () => featured.description ?? "",
+  );
+
+  useEffect(() => {
+    setFeaturedBlurb(projectDescription(featured));
+  }, [featured]);
 
   useEffect(() => {
     const id = setInterval(() => setTime(clockText(new Date())), 1000);
@@ -458,7 +466,7 @@ export default function Home2() {
             </section>
 
             <section className={styles.featured} id="work">
-              <div className={styles.cardHead}>Featured project</div>
+              <div className={styles.cardHead}>Latest project</div>
               <a
                 className={`${styles.featureCard} ${styles.wiiHover}`}
                 href={featured.link}
@@ -470,7 +478,7 @@ export default function Home2() {
                   <em>
                     {featured.badge} · {featured.date}
                   </em>
-                  <p>{featured.description}</p>
+                  <p>{featuredBlurb}</p>
                 </div>
                 <img className={styles.newGif} src="/plaza/new.webp" alt="New" />
               </a>

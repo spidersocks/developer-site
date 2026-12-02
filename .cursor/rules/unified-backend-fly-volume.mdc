@@ -1,0 +1,10 @@
+---
+description: When touching unified-backend / Fly, never destroy the unified_data volume
+alwaysApply: true
+---
+
+# unified-backend Fly volume
+
+Several apps on this site use **`unified-backend`** on Fly. Durable data lives on volume **`unified_data`** (`/data`).
+
+**Never destroy or recreate `unified_data`.** Redeploy/restart machines instead. If a counter or cache file is wrong, edit/seed the file on the volume — do not wipe the volume.

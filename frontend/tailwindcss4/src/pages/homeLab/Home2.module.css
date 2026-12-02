@@ -612,6 +612,15 @@
   .marqueeTrackCss {
     animation: none;
   }
+
+  .ndsTrack {
+    transition: none;
+  }
+
+  .ndsArrowNext .ndsArrowFace,
+  .ndsArrowPrev .ndsArrowFace {
+    animation: none;
+  }
 }
 
 .marqueeSet {
@@ -806,7 +815,7 @@
 
 .featureCard {
   display: grid;
-  grid-template-columns: minmax(0, 180px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
   gap: 14px;
   padding: 14px;
   position: relative;
@@ -814,6 +823,7 @@
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+  align-items: end;
   /* visible so the cyan wiiHover ring/scale isn’t clipped */
   overflow: visible;
 }
@@ -835,11 +845,15 @@
 
 .featureCard img:first-child {
   width: 100%;
-  height: 120px;
-  object-fit: cover;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  object-position: center;
+  align-self: end;
   border-radius: 12px;
   border: 2px solid #fff;
   box-shadow: 0 4px 0 rgba(60, 110, 150, 0.18);
+  background: linear-gradient(145deg, #2a1a4a 0%, #1a2348 55%, #142038 100%);
 }
 
 .featureCard strong {
@@ -874,12 +888,153 @@
 
 .projectRow {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
   padding: 10px;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+}
+
+/* —— 3DS HOME Menu–style project pages —— */
+.ndsPager {
+  --nds-page: 0;
+  position: relative;
+  /* Match original .projectRow padding on the outer card edges */
+  padding: 10px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ndsViewport {
+  overflow: hidden;
+  width: 100%;
+  /* No radius here — seams between pages were reading as black hairlines */
+  border-radius: 0;
+}
+
+.ndsTrack {
+  display: flex;
+  width: 100%;
+  will-change: transform;
+  transform: translate3d(calc(-1 * var(--nds-page) * 100%), 0, 0);
+  transition: transform 580ms cubic-bezier(0.2, 0.85, 0.25, 1);
+}
+
+.ndsPagerBusy .ndsTrack {
+  pointer-events: none;
+}
+
+.ndsPage {
+  flex: 0 0 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  align-items: stretch;
+  box-sizing: border-box;
+  /* Match original projectRow edge spacing when that side has no arrow */
+  padding: 0 0;
+}
+
+.ndsPageHasPrev {
+  padding-left: 20px;
+}
+
+.ndsPageHasNext {
+  padding-right: 20px;
+}
+
+/* Standalone Wii Menu arrow — sprite only, no pill/backing */
+.ndsArrow {
+  appearance: none;
+  border: 0;
+  padding: 4px;
+  margin: 0;
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  cursor: inherit;
+  transition: transform 0.18s ease, filter 0.18s ease;
+}
+
+.ndsArrowNext {
+  right: 0;
+  transform: translateY(-55%);
+}
+
+.ndsArrowPrev {
+  left: 0;
+  transform: translateY(-55%);
+}
+
+.ndsArrowFace {
+  display: block;
+  width: 18px;
+  height: auto;
+  image-rendering: auto;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 2px 3px rgba(30, 90, 130, 0.28));
+}
+
+.ndsArrowNext .ndsArrowFace {
+  animation: ndsBobNext 1.15s ease-in-out infinite;
+}
+
+.ndsArrowPrev .ndsArrowFace {
+  animation: ndsBobPrev 1.15s ease-in-out infinite;
+}
+
+.ndsArrow:hover,
+.ndsArrow:focus-visible {
+  outline: none;
+  filter: brightness(1.08);
+}
+
+.ndsArrowNext:hover,
+.ndsArrowNext:focus-visible {
+  transform: translateY(-55%) scale(1.12);
+}
+
+.ndsArrowPrev:hover,
+.ndsArrowPrev:focus-visible {
+  transform: translateY(-55%) scale(1.12);
+}
+
+.ndsArrowNext:active {
+  transform: translateY(-52%) scale(0.94);
+}
+
+.ndsArrowPrev:active {
+  transform: translateY(-52%) scale(0.94);
+}
+
+@keyframes ndsBobNext {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes ndsBobPrev {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(-3px);
+  }
 }
 
 .projectCard {
@@ -1231,7 +1386,8 @@
     flex: 0 0 56px !important;
   }
 
-  .projectRow {
+  .projectRow,
+  .ndsPager {
     display: none;
   }
 
@@ -1367,6 +1523,7 @@
     max-width: 100%;
     height: auto;
     aspect-ratio: 16 / 9;
+    object-fit: contain;
   }
 
   .featureCard strong {
@@ -1376,7 +1533,7 @@
 
   .featureCard p {
     display: -webkit-box;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 5;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
