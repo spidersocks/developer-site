@@ -54,8 +54,10 @@ export function saveCatalog(catalog) {
   }).then(asCatalog);
 }
 
-export function saveRoutine(routine) {
-  return request(`/routines/${encodeURIComponent(routine.id)}`, {
+export function saveRoutine(routine, options = {}) {
+  const afterId = options?.afterId ? String(options.afterId).trim() : "";
+  const query = afterId ? `?after=${encodeURIComponent(afterId)}` : "";
+  return request(`/routines/${encodeURIComponent(routine.id)}${query}`, {
     method: "PUT",
     body: JSON.stringify(routine),
   }).then(asCatalog);

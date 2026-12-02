@@ -389,6 +389,7 @@ export function toServerRoutine(routine) {
   const {
     localOnly,
     dirty,
+    insertAfterId: _insertAfterId,
     streamEndedEnabled: _legacyEndedEnabled,
     streamEndedSec: _legacyEndedSec,
     streamEndedMessage: _legacyEndedMessage,

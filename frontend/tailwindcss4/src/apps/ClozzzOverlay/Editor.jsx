@@ -878,7 +878,7 @@ function openRemoteHome() {
   window.open(REMOTE_HOME, "_blank", "noopener,noreferrer");
 }
 
-function makeDuplicate(source, existingRoutines) {
+export function makeDuplicate(source, existingRoutines) {
   const codes = blankRoutine(existingRoutines);
   return {
     ...cloneRoutine(source),
@@ -888,8 +888,35 @@ function makeDuplicate(source, existingRoutines) {
     title: `${source.title} (copy)`,
     segments: source.segments.map((s) => ({ ...s, id: newId("seg") })),
     localOnly: true,
+    insertAfterId: source.id,
     updatedAt: undefined,
   };
+}
+
+/**
+ * If `insertedId` is not already immediately after `afterId`, return the full
+ * ordered id list moving it there; otherwise return null (no reorder needed).
+ */
+export function computeInsertAfterOrder(routines, insertedId, afterId) {
+  if (!Array.isArray(routines) || !insertedId || !afterId) return null;
+  const needle = String(insertedId).trim().toLowerCase();
+  const anchor = String(afterId).trim().toLowerCase();
+  if (!needle || !anchor || needle === anchor) return null;
+  const curIdx = routines.findIndex(
+    (r) => String(r?.id || "").trim().toLowerCase() === needle
+  );
+  const sourceIdx = routines.findIndex(
+    (r) => String(r?.id || "").trim().toLowerCase() === anchor
+  );
+  if (curIdx < 0 || sourceIdx < 0 || curIdx === sourceIdx + 1) return null;
+  const ids = routines.map((r) => r.id);
+  const [moved] = ids.splice(curIdx, 1);
+  const nextAnchorIdx = ids.findIndex(
+    (id) => String(id || "").trim().toLowerCase() === anchor
+  );
+  if (nextAnchorIdx < 0) return null;
+  ids.splice(nextAnchorIdx + 1, 0, moved);
+  return ids;
 }
 
 export default function Editor({ initialCatalog }) {
@@ -1030,15 +1057,27 @@ export default function Editor({ initialCatalog }) {
     setBusy(true);
     setEditError("");
     try {
+      const afterId = editDraft.insertAfterId || undefined;
       const payload = {
         ...editDraft,
         title: editDraft.title.trim() || editDraft.title,
         localOnly: undefined,
+        insertAfterId: undefined,
       };
       const sent = toServerRoutine(payload);
-      const saved = await saveRoutine(sent);
+      let saved = await saveRoutine(sent, { afterId });
       assertBreakFieldsPersisted(sent, saved);
       assertSoundFieldsPersisted(sent, saved);
+      if (afterId) {
+        const reorderedIds = computeInsertAfterOrder(
+          saved.routines,
+          sent.id,
+          afterId
+        );
+        if (reorderedIds) {
+          saved = await reorderRoutines(reorderedIds);
+        }
+      }
       setCatalog(cloneCatalog(saved));
       setUnsavedListChange(false);
       closeEdit();
