@@ -1393,7 +1393,7 @@ function LibraryApp({ catalog: initial }) {
 }
 
 /**
- * Branded boot screen for remote + routines (not the OBS overlay).
+ * Light playful moon loader for remote + routines (not the OBS overlay).
  * @param {{ surface?: "remote" | "routines", label?: string }} props
  */
 function SurfaceLoading({ surface = "routines", label }) {
@@ -1408,20 +1408,23 @@ function SurfaceLoading({ surface = "routines", label }) {
       aria-live="polite"
       aria-busy="true"
     >
-      <div className="clozzz-boot__orb" aria-hidden="true">
-        <span className="clozzz-boot__ring" />
-        <span className="clozzz-boot__ring clozzz-boot__ring--lag" />
-        <img
-          className="clozzz-boot__logo"
-          src="/clozzz/clozzz-logo.png"
-          alt=""
-          width="52"
-          height="52"
-          decoding="async"
-        />
+      <div className="clozzz-boot__stage" aria-hidden="true">
+        <div className="clozzz-boot__roller">
+          <div className="clozzz-boot__hopper">
+            <img
+              className="clozzz-boot__moon"
+              src="/clozzz/clozzz-moon.png"
+              alt=""
+              width="68"
+              height="68"
+              decoding="async"
+              fetchPriority="high"
+            />
+          </div>
+          <span className="clozzz-boot__shadow" />
+        </div>
       </div>
-      <p className="clozzz-boot__brand">Clozzz Sleep</p>
-      <p className="clozzz-boot__label">{copy}</p>
+      <span className="clozzz-boot__sr">{copy}</span>
     </div>
   );
 }

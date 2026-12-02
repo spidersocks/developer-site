@@ -114,12 +114,15 @@ export function rememberLastRoutineId(id) {
   }
 }
 
-/** Drop last-channel memory (optionally only when it matches `id`). */
+/** Drop last-channel memory (optionally only when it matches `id` or any id in array). */
 export function clearLastRoutineId(id = null) {
   try {
     if (id != null) {
-      const cur = localStorage.getItem(LAST_ROUTINE_KEY) || "";
-      if (cur.toLowerCase() !== String(id).toLowerCase()) return;
+      const cur = (localStorage.getItem(LAST_ROUTINE_KEY) || "").toLowerCase();
+      const targets = (Array.isArray(id) ? id : [id])
+        .filter((x) => x != null && String(x).trim() !== "")
+        .map((x) => String(x).trim().toLowerCase());
+      if (!cur || !targets.includes(cur)) return;
     }
     localStorage.removeItem(LAST_ROUTINE_KEY);
   } catch {
@@ -210,6 +213,7 @@ export default function Remote({
   introCountdownEnabled: catalogIntroEnabled = false,
   routines = [],
   onChannelChange,
+  onRefreshCatalog,
 }) {
   const [live, setLive] = useState(null);
   const [error, setError] = useState("");
@@ -301,6 +305,9 @@ export default function Remote({
 
   const leaveMissingChannel = useCallback(() => {
     clearLastRoutineId(sessionKey);
+    if (typeof onRefreshCatalog === "function") {
+      onRefreshCatalog();
+    }
     const fallback =
       routines.find((r) => r.id !== sessionKey)?.id ||
       resolveChannelId(
@@ -311,7 +318,7 @@ export default function Remote({
       onChannelChange(fallback || null);
     }
     setError("");
-  }, [sessionKey, routines, onChannelChange]);
+  }, [sessionKey, routines, onChannelChange, onRefreshCatalog]);
 
   /**
    * Shared studio + live poll: follow peer channel switches and apply
@@ -763,6 +770,9 @@ export default function Remote({
     if (!shouldRefresh) return;
     setRefreshing(true);
     try {
+      if (typeof onRefreshCatalog === "function") {
+        onRefreshCatalog();
+      }
       await refresh();
     } finally {
       setRefreshing(false);
