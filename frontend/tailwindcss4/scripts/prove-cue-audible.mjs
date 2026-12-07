@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const wavPath = path.join(root, "public/clozzz/segment-end-cue.wav");
+const cuePath = path.join(root, "src/apps/ClozzzOverlay/segmentEndCue.js");
 const overlayPath = path.join(root, "src/apps/ClozzzOverlay/Overlay.jsx");
 
 const PROD = "https://www.seanfontaine.dev/clozzz/segment-end-cue.wav?v=mixkit922orig";
@@ -94,7 +95,8 @@ assert(
   `peak spacing ~1s (p2=${peaks[2]} p3=${peaks[3]})`
 );
 
-const src = fs.readFileSync(overlayPath, "utf8");
+const src = fs.readFileSync(cuePath, "utf8");
+const overlaySrc = fs.readFileSync(overlayPath, "utf8");
 assert(/CUE_PLAYBACK_RATE\s*=\s*1\b/.test(src), "CUE_PLAYBACK_RATE = 1");
 assert(!/CUE_PLAYBACK_RATE\s*=\s*2\b/.test(src), "no CUE_PLAYBACK_RATE = 2");
 assert(/CUE_FOURTH_PEAK_SEC/.test(src), "CUE_FOURTH_PEAK_SEC from measured peaks");
@@ -115,6 +117,10 @@ assert(
     src
   ) || /CUE_PLAYBACK_RATE = 1/.test(src),
   "original-file / natural-rate intent documented"
+);
+assert(
+  /useSegmentEndCue/.test(overlaySrc) && /from ["'].\/segmentEndCue\.js["']/.test(overlaySrc),
+  "Overlay reuses shared segmentEndCue module"
 );
 
 const FOURTH = peaks[3];

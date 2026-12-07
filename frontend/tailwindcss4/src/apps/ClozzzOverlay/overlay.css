@@ -1564,6 +1564,14 @@ html.clozzz-stage-remote #root {
   letter-spacing: 0.04em;
 }
 
+.clozzz-remote__audio-note {
+  margin: 0.35rem 0 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--clozzz-cream-faint);
+  opacity: 0.78;
+}
+
 .clozzz-remote__volume-slider input[type="range"] {
   width: 100%;
   accent-color: var(--clozzz-gold);
@@ -1882,6 +1890,11 @@ html.clozzz-stage-remote #root {
 
   .clozzz-remote__volume-slider input[type="range"] {
     height: 1.1rem;
+  }
+
+  /* Soft earpiece note is phone-only — hide in compact OBS dock. */
+  .clozzz-remote__audio-note {
+    display: none;
   }
 }
 

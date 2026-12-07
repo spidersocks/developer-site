@@ -193,6 +193,18 @@ export function gatePageHtml({ nextPath, error = "", action = AUTH_PATH }) {
             localStorage.setItem("clozzz_live_token", data.liveToken);
           } catch (_) {}
         }
+        // Unlock gesture: resume a short-lived AudioContext so iOS Safari /
+        // PWA may allow the remote's graphs after redirect (first tap still
+        // re-unlocks if needed). Does not affect OBS overlay.
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            const unlockCtx = new AC();
+            await unlockCtx.resume().catch(function () {});
+            try { sessionStorage.setItem("clozzz_audio_unlock", "1"); } catch (_) {}
+            unlockCtx.close().catch(function () {});
+          }
+        } catch (_) {}
         location.replace(data.next || ${JSON.stringify(next)});
       } catch {
         btn.disabled = false;

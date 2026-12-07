@@ -9,6 +9,7 @@ import {
   setStudioPower,
 } from "./api.js";
 import { DEFAULT_CUE_VOLUME } from "./ambientMusic.js";
+import { useAudioUnlockGesture } from "./audioUnlock.js";
 import {
   formatClock,
   formatClockPad,
@@ -16,6 +17,8 @@ import {
   stampLive,
   timerBand,
 } from "./liveClock.js";
+import { useSegmentEndCue } from "./segmentEndCue.js";
+import { useAmbientMusic } from "./useAmbientMusic.js";
 import { useWakeLock } from "./useWakeLock.js";
 
 /** Match OBS overlay cadence — peer remotes should converge within ~0.5–1s. */
@@ -230,6 +233,50 @@ function tweenFromOffset(offset) {
 }
 
 /**
+ * Earpiece audio for /clozzz-remote — same Mixkit cue + ambient playlist path
+ * as the OBS overlay. Isolated component so 10Hz clock ticks do not re-render
+ * control chrome. Unlocks AudioContext on first tap (iOS Safari / PWA).
+ */
+function RemoteAudio({ live, session, enabled }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useAudioUnlockGesture(enabled);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 100);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setNow(Date.now());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [enabled, live?.status, live?.segmentStartedAtMs, live?.breakStartedAtMs]);
+
+  const derived = remainingFromLive(live, now, session);
+  const remainingSec = (Number(derived.remainingMs) || 0) / 1000;
+  const inCountdown = Boolean(derived.countdown) || live?.status === "countdown";
+  const inStreamEnded =
+    Boolean(derived.streamEnded) || live?.status === "stream_ended";
+  const done = Boolean(derived.done) || live?.status === "done";
+  const cueRem =
+    !enabled || inCountdown || inStreamEnded || done ? Infinity : remainingSec;
+
+  useSegmentEndCue(enabled ? live : null, cueRem);
+  useAmbientMusic(enabled ? live : null, cueRem, session, {
+    inCountdown,
+    countdownRemainingSec: inCountdown ? remainingSec : null,
+    countdownHeld: Boolean(derived.countdownHeld),
+    paused: Boolean(derived.paused),
+  });
+
+  return null;
+}
+
+/**
  * Large distance-readable live monitor shown while a routine is actively
  * playing (running / break / paused / countdown). Ticks locally at 10Hz so
  * parent buttons/sliders do not re-render on each clock tick.
@@ -382,6 +429,7 @@ function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible
 export default function Remote({
   sessionKey,
   sessionTitle,
+  session = null,
   introCountdownEnabled: catalogIntroEnabled = false,
   routines = [],
   onChannelChange,
@@ -452,6 +500,29 @@ export default function Remote({
     (id) => routines.find((r) => r.id === id) || null,
     [routines]
   );
+
+  /** Optimistic volume/mute so earpiece matches the slider before poll echo. */
+  const audioLive = useMemo(() => {
+    if (!live) return null;
+    return {
+      ...live,
+      cueVolume: uiCueVolume,
+      cueMuted: uiCueMuted,
+    };
+  }, [live, uiCueVolume, uiCueMuted]);
+
+  const audioSession = useMemo(() => {
+    const routine = session || routineById(sessionKey);
+    if (routine) return routine;
+    return {
+      musicEnabled: Boolean(live?.musicEnabled),
+      timerSoundsEnabled:
+        live?.timerSoundsEnabled === undefined
+          ? true
+          : Boolean(live.timerSoundsEnabled),
+      segments: live?.segments || [],
+    };
+  }, [session, live, sessionKey, routineById]);
 
   const pitchPx = () => {
     const w = viewportRef.current?.offsetWidth || window.innerWidth || 360;
@@ -1375,6 +1446,12 @@ export default function Remote({
             />
           </label>
         </div>
+        {interactive ? (
+          <p className="clozzz-remote__audio-note">
+            This phone plays timer cues and music for your earpiece. If the OBS
+            overlay is also open on this same device, mute one of them.
+          </p>
+        ) : null}
 
         {hasOverlaySection ? (
           <>
@@ -1514,6 +1591,11 @@ export default function Remote({
       onTouchCancel={onTouchEnd}
       onTouchEnd={onTouchEnd}
     >
+      <RemoteAudio
+        live={audioLive}
+        session={audioSession}
+        enabled={!poweredOff && Boolean(audioLive)}
+      />
       <div className="clozzz-remote__power-wrap">
         <button
           type="button"

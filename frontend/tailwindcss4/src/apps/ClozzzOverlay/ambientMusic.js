@@ -16,6 +16,7 @@ import {
   MUSIC_SCOPE_SESSION,
   normalizeMusicScope,
 } from "./routines.js";
+import { registerAudioContext } from "./audioUnlock.js";
 
 /** @deprecated Scope UI removed; playback always uses countdown-end start. */
 export { MUSIC_SCOPE_ROUTINE, MUSIC_SCOPE_SESSION, normalizeMusicScope };
@@ -179,6 +180,8 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
   let warmPromise = null;
   /** Generation token so stale decode/start callbacks no-op. */
   let gen = 0;
+  /** @type {(() => void) | null} */
+  let unregisterCtx = null;
 
   const ensureGraph = () => {
     if (disposed) return null;
@@ -189,6 +192,7 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
     gain = ctx.createGain();
     gain.gain.value = Math.max(0, Math.min(1, volume * duck));
     gain.connect(ctx.destination);
+    unregisterCtx = registerAudioContext(ctx);
 
     // Silent keep-alive so OBS CEF does not suspend between starts.
     try {
@@ -680,6 +684,12 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
       disposed = true;
       wanted = false;
       stopAll();
+      try {
+        unregisterCtx?.();
+      } catch {
+        /* ignore */
+      }
+      unregisterCtx = null;
       try {
         keepAlive?.stop();
       } catch {
