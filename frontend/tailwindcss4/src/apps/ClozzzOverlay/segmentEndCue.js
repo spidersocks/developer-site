@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { DEFAULT_CUE_VOLUME, sliderToCueGain } from "./ambientMusic.js";
-import { registerAudioContext } from "./audioUnlock.js";
+import { registerAudioContext, unlockAllAudio } from "./audioUnlock.js";
 
 // Mixkit “Simple countdown” (922, Mixkit License) — original file, natural 1×.
 // Cache-bust for OBS CEF after asset swaps.
@@ -369,7 +369,10 @@ export function useSegmentEndCue(live, remainingSec) {
       scheduleAligned(remNow);
     };
 
-    if (ctx.state === "suspended") {
+    // Resume every registered graph (cue + ambient) before arming — remote
+    // earpiece often has one context suspended while the other looks fine.
+    unlockAllAudio();
+    if (ctx.state === "suspended" || ctx.state === "interrupted") {
       ctx
         .resume()
         .catch(() => {})

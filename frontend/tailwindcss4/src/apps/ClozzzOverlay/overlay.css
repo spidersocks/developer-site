@@ -1564,12 +1564,15 @@ html.clozzz-stage-remote #root {
   letter-spacing: 0.04em;
 }
 
-.clozzz-remote__audio-note {
-  margin: 0.35rem 0 0;
-  font-size: 0.72rem;
-  line-height: 1.35;
-  color: var(--clozzz-cream-faint);
-  opacity: 0.78;
+.clozzz-remote__remote-audio {
+  margin-top: 0.15rem;
+  justify-content: center;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.clozzz-remote__remote-audio.is-off {
+  opacity: 0.72;
 }
 
 .clozzz-remote__volume-slider input[type="range"] {
@@ -1892,8 +1895,8 @@ html.clozzz-stage-remote #root {
     height: 1.1rem;
   }
 
-  /* Soft earpiece note is phone-only — hide in compact OBS dock. */
-  .clozzz-remote__audio-note {
+  /* Earpiece toggle is phone-only — hide in compact OBS dock. */
+  .clozzz-remote__remote-audio {
     display: none;
   }
 }

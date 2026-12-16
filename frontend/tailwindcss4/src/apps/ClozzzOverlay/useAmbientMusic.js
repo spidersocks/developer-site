@@ -7,6 +7,7 @@ import {
   musicWantedForStatus,
   sliderToMusicGain,
 } from "./ambientMusic.js";
+import { unlockAllAudio } from "./audioUnlock.js";
 import {
   CUE_SCHEDULE_AHEAD_SEC,
   SEGMENT_END_CUE_SEC,
@@ -86,6 +87,11 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
 
     player.setVolume(muted ? 0 : musicPeak);
     player.setDuck(inCueWindow ? MUSIC_CUE_DUCK : 1);
+
+    // Keep ambient context running — remote BT / Autolock flaps suspend it.
+    if (musicOn && !muted && musicPeak > 0) {
+      unlockAllAudio();
+    }
 
     // Decode ahead while idle/countdown so the first frame is not delayed.
     if (musicOn && !muted && musicPeak > 0) {

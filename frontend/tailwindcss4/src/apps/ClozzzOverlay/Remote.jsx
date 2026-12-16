@@ -9,7 +9,7 @@ import {
   setStudioPower,
 } from "./api.js";
 import { DEFAULT_CUE_VOLUME } from "./ambientMusic.js";
-import { useAudioUnlockGesture } from "./audioUnlock.js";
+import { unlockAllAudio, useAudioUnlockGesture } from "./audioUnlock.js";
 import {
   formatClock,
   formatClockPad,
@@ -54,6 +54,8 @@ function snapUpdatedAt(snap) {
 // rather than inheriting old pre-curve 13% values.
 const CUE_VOLUME_KEY = "clozzz_cue_volume_v2";
 const CUE_MUTED_KEY = "clozzz_cue_muted";
+/** Phone earpiece Mixkit + ambient — independent of OBS overlay audio. */
+const REMOTE_AUDIO_KEY = "clozzz_remote_audio";
 
 function readStoredCueVolume() {
   try {
@@ -80,6 +82,25 @@ function rememberCueAudio(volume, muted) {
   try {
     localStorage.setItem(CUE_VOLUME_KEY, String(volume));
     localStorage.setItem(CUE_MUTED_KEY, muted ? "1" : "0");
+  } catch {
+    /* private mode */
+  }
+}
+
+/** Default ON — phone plays cues/music for earpiece unless SEAN turns it off. */
+function readStoredRemoteAudio() {
+  try {
+    const raw = localStorage.getItem(REMOTE_AUDIO_KEY);
+    if (raw == null) return true;
+    return raw !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function rememberRemoteAudio(on) {
+  try {
+    localStorage.setItem(REMOTE_AUDIO_KEY, on ? "1" : "0");
   } catch {
     /* private mode */
   }
@@ -234,24 +255,41 @@ function tweenFromOffset(offset) {
 
 /**
  * Earpiece audio for /clozzz-remote — same Mixkit cue + ambient playlist path
- * as the OBS overlay. Isolated component so 10Hz clock ticks do not re-render
+ * as the OBS overlay. Isolated component so clock ticks do not re-render
  * control chrome. Unlocks AudioContext on first tap (iOS Safari / PWA).
+ *
+ * Uses rAF (same as overlay) so cue look-ahead is not limited to a 100ms
+ * setInterval — poll jitter was a remote-only failure mode vs OBS.
  */
 function RemoteAudio({ live, session, enabled }) {
   const [now, setNow] = useState(() => Date.now());
 
-  useAudioUnlockGesture(enabled);
+  useAudioUnlockGesture(enabled, { heartbeatMs: 2_000 });
 
   useEffect(() => {
     if (!enabled) return undefined;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 100);
+    let raf = 0;
+    let lastResumeAt = 0;
+    const tick = () => {
+      setNow(Date.now());
+      // Throttled resume — catches BT route flaps without resume()-spamming.
+      const t = Date.now();
+      if (t - lastResumeAt >= 500) {
+        lastResumeAt = t;
+        unlockAllAudio();
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
     const onVisible = () => {
-      if (document.visibilityState === "visible") setNow(Date.now());
+      if (document.visibilityState === "visible") {
+        setNow(Date.now());
+        unlockAllAudio();
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.clearInterval(id);
+      cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [enabled, live?.status, live?.segmentStartedAtMs, live?.breakStartedAtMs]);
@@ -447,6 +485,8 @@ export default function Remote({
   /** Local cue audio UI — wins over poll while dragging or a set_cue_audio is in flight. */
   const [uiCueVolume, setUiCueVolume] = useState(readStoredCueVolume);
   const [uiCueMuted, setUiCueMuted] = useState(readStoredCueMuted);
+  /** Phone earpiece on/off — overlay Mixkit/music unchanged when this is off. */
+  const [remoteAudioOn, setRemoteAudioOn] = useState(readStoredRemoteAudio);
   /** OBS overlay power state — synced from /studio/display with local intent guard. */
   const [poweredOff, setPoweredOff] = useState(false);
   /** Two-tap accidental-press guard for powering off the overlay. */
@@ -1264,6 +1304,9 @@ export default function Remote({
     }
 
     const showPausedOverlayTools = status === "paused" || breakPaused;
+    // Toggle only when paused or during countdown — not mid-exercise / live break.
+    const showRemoteAudioToggle =
+      inCountdown || status === "paused" || breakPaused;
     const canTriggerStreamEnded =
       !inCountdown &&
       !inStreamEnded &&
@@ -1446,11 +1489,32 @@ export default function Remote({
             />
           </label>
         </div>
-        {interactive ? (
-          <p className="clozzz-remote__audio-note">
-            This phone plays timer cues and music for your earpiece. If the OBS
-            overlay is also open on this same device, mute one of them.
-          </p>
+        {interactive && showRemoteAudioToggle ? (
+          <button
+            type="button"
+            className={`clozzz-remote__btn clozzz-remote__btn--compact clozzz-remote__remote-audio${
+              remoteAudioOn ? " is-on" : " is-off"
+            }`}
+            aria-pressed={remoteAudioOn}
+            aria-label={
+              remoteAudioOn
+                ? "Play audio through remote: on"
+                : "Play audio through remote: off"
+            }
+            onClick={() => {
+              setRemoteAudioOn((prev) => {
+                const next = !prev;
+                rememberRemoteAudio(next);
+                if (next) unlockAllAudio();
+                return next;
+              });
+            }}
+            tabIndex={off ? -1 : undefined}
+          >
+            {remoteAudioOn
+              ? "Remote audio · On"
+              : "Remote audio · Off"}
+          </button>
         ) : null}
 
         {hasOverlaySection ? (
@@ -1591,11 +1655,13 @@ export default function Remote({
       onTouchCancel={onTouchEnd}
       onTouchEnd={onTouchEnd}
     >
-      <RemoteAudio
-        live={audioLive}
-        session={audioSession}
-        enabled={!poweredOff && Boolean(audioLive)}
-      />
+      {!poweredOff && remoteAudioOn ? (
+        <RemoteAudio
+          live={audioLive}
+          session={audioSession}
+          enabled={Boolean(audioLive)}
+        />
+      ) : null}
       <div className="clozzz-remote__power-wrap">
         <button
           type="button"

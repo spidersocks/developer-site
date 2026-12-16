@@ -6,16 +6,23 @@ import { useEffect } from "react";
  * Strategy (layered — both run while enabled):
  * 1. Screen Wake Lock API when available (Safari 16.4+ tab; Home Screen PWA
  *    only actually keeps the display on from iOS 18.4 — earlier builds expose
- *    the API but do not hold Autolock).
+ *    the API but do not hold Autolock; some later builds have regressed).
  * 2. NoSleep-style muted looping video (`/clozzz/keep-awake.mp4`) started on a
- *    user gesture. Needed when Wake Lock is missing, refused, or a no-op on
- *    older Home Screen web apps.
+ *    user gesture. Required when Wake Lock is missing, refused, or a silent
+ *    no-op in standalone.
+ *
+ * Aggressive video rules (CSS-62 — prior CSS-61 still dimmed in real use):
+ * - Keep the element **in the viewport** (Apple: out-of-viewport video pauses).
+ * - Video-only asset (no AAC) so it does not fight earpiece Web Audio / BT.
+ * - Do not trust `loop` alone — `ended` / stall / pause restarts.
+ * - Recreate the element after hide→show (iOS often needs a fresh play()).
+ * - Fast heartbeat + playhead watchdog while hands-free.
  *
  * Real iOS limits (cannot be patched around):
  * - Lock is released whenever the page is hidden (home screen, app switch,
- *   Auto-Lock). Re-request often needs a fresh tap on Safari.
- * - Low Power Mode forces Auto-Lock ≈ 30s; Wake Lock may be held in software
- *   while the OS still dims — video fallback is the practical mitigation.
+ *   Auto-Lock). Re-request often needs a fresh tap on Safari / PWA.
+ * - Low Power Mode forces Auto-Lock ≈ 30s; Wake Lock may look held while the
+ *   OS still dims — video is mitigation, not a guarantee.
  * - Silent Web Audio keep-alive does NOT prevent screen sleep on iOS.
  * - Once the display locks, earpiece Web Audio is suspended until the page
  *   is visible again and contexts are resumed.
@@ -24,7 +31,9 @@ import { useEffect } from "react";
 export const KEEP_AWAKE_VIDEO_SRC = "/clozzz/keep-awake.mp4";
 
 /** Heartbeat: re-check native lock + video after long hands-free runs. */
-const HEARTBEAT_MS = 20_000;
+const HEARTBEAT_MS = 4_000;
+/** If currentTime does not advance across this many heartbeats, force restart. */
+const STALL_TICKS = 2;
 
 export function isWakeLockSupported(
   nav = typeof navigator !== "undefined" ? navigator : undefined
@@ -37,18 +46,31 @@ export function isWakeLockSupported(
   );
 }
 
+/** True in Add to Home Screen / installed PWA (iOS reads display-mode). */
+export function isStandaloneDisplayMode(
+  win = typeof window !== "undefined" ? window : undefined,
+  nav = typeof navigator !== "undefined" ? navigator : undefined
+) {
+  if (!win) return false;
+  try {
+    if (typeof win.matchMedia === "function") {
+      if (win.matchMedia("(display-mode: standalone)").matches) return true;
+      if (win.matchMedia("(display-mode: fullscreen)").matches) return true;
+      if (win.matchMedia("(display-mode: minimal-ui)").matches) return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  // Legacy iOS Safari “Add to Home Screen”.
+  return Boolean(nav && "standalone" in nav && nav.standalone);
+}
+
 function isDocumentVisible(doc) {
   return !doc || !doc.visibilityState || doc.visibilityState === "visible";
 }
 
 /**
  * Imperative keep-awake controller — isolated for deterministic testing.
- * Handles:
- * - Native Wake Lock request when visible
- * - Re-acquire on visibilitychange / pageshow / sentinel release / heartbeat
- * - Release on hide / pagehide / beforeunload / dispose
- * - Gesture-first silent video fallback (start video before awaiting lock)
- * - Pending acquire queue when a request is already in flight
  */
 export function createWakeLockController({
   nav = typeof navigator !== "undefined" ? navigator : undefined,
@@ -66,6 +88,11 @@ export function createWakeLockController({
   let video = null;
   let heartbeatId = null;
   let videoWanted = false;
+  let lastVideoTime = -1;
+  let stallTicks = 0;
+  let videoEpoch = 0;
+  /** @type {Array<() => void>} */
+  let videoListeners = [];
 
   const clearSentinelListener = (target, handler) => {
     if (target && handler && typeof target.removeEventListener === "function") {
@@ -77,39 +104,148 @@ export function createWakeLockController({
     }
   };
 
-  const ensureVideo = () => {
+  const detachVideoListeners = () => {
+    if (!video) {
+      videoListeners = [];
+      return;
+    }
+    for (const off of videoListeners) {
+      try {
+        off();
+      } catch {
+        /* ignore */
+      }
+    }
+    videoListeners = [];
+  };
+
+  const bindVideoListener = (el, type, fn) => {
+    if (!el || typeof el.addEventListener !== "function") return;
+    el.addEventListener(type, fn);
+    videoListeners.push(() => {
+      try {
+        el.removeEventListener(type, fn);
+      } catch {
+        /* ignore */
+      }
+    });
+  };
+
+  const applyVideoAttrs = (el) => {
+    el.setAttribute("data-clozzz-keep-awake", "1");
+    el.setAttribute("playsinline", "");
+    el.setAttribute("webkit-playsinline", "");
+    el.setAttribute("muted", "");
+    el.setAttribute("loop", "");
+    el.setAttribute("autoplay", "");
+    el.setAttribute("disablepictureinpicture", "");
+    el.setAttribute("disableremoteplayback", "");
+    el.setAttribute("x-webkit-airplay", "deny");
+    el.setAttribute("aria-hidden", "true");
+    el.muted = true;
+    el.defaultMuted = true;
+    el.loop = true;
+    el.playsInline = true;
+    el.autoplay = true;
+    el.preload = "auto";
+    el.controls = false;
+    el.tabIndex = -1;
+    try {
+      el.volume = 0;
+    } catch {
+      /* ignore */
+    }
+    try {
+      el.disablePictureInPicture = true;
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (typeof el.disableRemotePlayback === "boolean") {
+        el.disableRemotePlayback = true;
+      }
+    } catch {
+      /* ignore */
+    }
+    // MUST stay inside the viewport — iOS pauses off-screen / out-of-view video.
+    Object.assign(el.style, {
+      position: "fixed",
+      width: "2px",
+      height: "2px",
+      left: "0",
+      bottom: "0",
+      opacity: "0.01",
+      pointerEvents: "none",
+      zIndex: "-1",
+      border: "0",
+      margin: "0",
+      padding: "0",
+      overflow: "hidden",
+      // Avoid compositing quirks that can drop tiny layers.
+      transform: "translateZ(0)",
+    });
+  };
+
+  const wireVideoRecovery = (el) => {
+    detachVideoListeners();
+    const bump = () => {
+      if (!videoWanted || disposed || !active) return;
+      playVideo({ force: true });
+    };
+    bindVideoListener(el, "ended", () => {
+      try {
+        el.currentTime = 0;
+      } catch {
+        /* ignore */
+      }
+      bump();
+    });
+    bindVideoListener(el, "pause", () => {
+      if (!videoWanted || disposed || !active) return;
+      if (!isDocumentVisible(doc)) return;
+      // iOS often fires pause at loop boundaries even with loop=true.
+      bump();
+    });
+    bindVideoListener(el, "stalled", bump);
+    bindVideoListener(el, "suspend", bump);
+    bindVideoListener(el, "waiting", bump);
+    bindVideoListener(el, "error", () => {
+      // Corrupt / aborted decode — rebuild element on next play.
+      removeVideo({ keepWanted: true });
+      bump();
+    });
+    bindVideoListener(el, "timeupdate", () => {
+      if (!videoWanted || disposed || !active) return;
+      const t = Number(el.currentTime);
+      if (Number.isFinite(t) && t >= 0) lastVideoTime = t;
+    });
+  };
+
+  const ensureVideo = ({ recreate = false } = {}) => {
     if (!doc || typeof doc.createElement !== "function") return null;
+
+    if (recreate) {
+      removeVideo({ keepWanted: true });
+    }
+
     if (video && video.isConnected !== false) return video;
 
     const existing =
       typeof doc.querySelector === "function"
         ? doc.querySelector("[data-clozzz-keep-awake]")
         : null;
-    if (existing) {
+    if (existing && !recreate) {
       video = existing;
+      applyVideoAttrs(video);
+      if (!video.getAttribute("src") && videoSrc) {
+        video.src = videoSrc;
+      }
+      wireVideoRecovery(video);
       return video;
     }
 
     const el = doc.createElement("video");
-    el.setAttribute("data-clozzz-keep-awake", "1");
-    el.setAttribute("playsinline", "");
-    el.setAttribute("webkit-playsinline", "");
-    el.setAttribute("aria-hidden", "true");
-    el.muted = true;
-    el.defaultMuted = true;
-    el.loop = true;
-    el.playsInline = true;
-    el.preload = "auto";
-    el.tabIndex = -1;
-    Object.assign(el.style, {
-      position: "fixed",
-      width: "1px",
-      height: "1px",
-      left: "-9999px",
-      top: "0",
-      opacity: "0",
-      pointerEvents: "none",
-    });
+    applyVideoAttrs(el);
     el.src = videoSrc;
     try {
       doc.body?.appendChild(el);
@@ -117,18 +253,41 @@ export function createWakeLockController({
       /* ignore missing body */
     }
     video = el;
+    videoEpoch += 1;
+    wireVideoRecovery(video);
     return video;
   };
 
-  const playVideo = () => {
+  const playVideo = ({ force = false } = {}) => {
     if (!videoWanted || disposed || !active) return false;
     if (!isDocumentVisible(doc)) return false;
     const el = ensureVideo();
     if (!el) return false;
     try {
       el.muted = true;
+      el.defaultMuted = true;
+      try {
+        el.volume = 0;
+      } catch {
+        /* ignore */
+      }
+      if (force) {
+        try {
+          if (el.ended || (Number.isFinite(el.duration) && el.currentTime >= el.duration - 0.05)) {
+            el.currentTime = 0;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
       const p = el.play?.();
-      if (p && typeof p.catch === "function") p.catch(() => {});
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          stallTicks = 0;
+        }).catch(() => {
+          // Need a fresh user gesture on many Safari / standalone builds.
+        });
+      }
       return true;
     } catch {
       return false;
@@ -144,7 +303,8 @@ export function createWakeLockController({
     }
   };
 
-  const removeVideo = () => {
+  const removeVideo = ({ keepWanted = false } = {}) => {
+    detachVideoListeners();
     pauseVideo();
     if (video && typeof video.remove === "function") {
       try {
@@ -154,6 +314,11 @@ export function createWakeLockController({
       }
     }
     video = null;
+    lastVideoTime = -1;
+    stallTicks = 0;
+    if (!keepWanted) {
+      /* caller may clear videoWanted */
+    }
   };
 
   const release = async () => {
@@ -229,6 +394,7 @@ export function createWakeLockController({
         // OS dropped the lock while we still want it (visibility flicker,
         // Autolock quirk). Re-request + nudge video without waiting for a tap.
         if (!disposed && active && isDocumentVisible(doc)) {
+          playVideo({ force: true });
           if (typeof win !== "undefined" && typeof win.setTimeout === "function") {
             win.setTimeout(() => {
               if (!disposed && active && isDocumentVisible(doc)) acquire();
@@ -246,27 +412,25 @@ export function createWakeLockController({
 
       if (pendingAcquire) {
         pendingAcquire = false;
-        // Already holding; nothing extra unless the new request replaced us.
       }
 
       return true;
     } catch {
       inFlight = false;
       // Native lock refused — video fallback is the recovery path.
-      playVideo();
-      if (pendingAcquire && !disposed && active && isDocumentVisible(doc)) {
-        pendingAcquire = false;
-        // Don't immediately loop on hard NotAllowedError; wait for gesture /
-        // visibility / heartbeat. Still leave pending cleared.
-      } else {
-        pendingAcquire = false;
-      }
+      playVideo({ force: true });
+      pendingAcquire = false;
       return false;
     }
   };
 
   const onVisibilityChange = () => {
     if (isDocumentVisible(doc)) {
+      // Fresh element after hide — iOS often won't resume the old video.
+      if (videoWanted) {
+        ensureVideo({ recreate: true });
+        playVideo({ force: true });
+      }
       acquire();
     } else {
       // Spec: browser already released the sentinel; mirror that locally and
@@ -277,7 +441,13 @@ export function createWakeLockController({
   };
 
   const onPageShow = () => {
-    if (isDocumentVisible(doc)) acquire();
+    if (isDocumentVisible(doc)) {
+      if (videoWanted) {
+        ensureVideo({ recreate: true });
+        playVideo({ force: true });
+      }
+      acquire();
+    }
   };
 
   const onHide = () => {
@@ -289,7 +459,7 @@ export function createWakeLockController({
     // Start video first while the gesture is still transient-activation-
     // valid; awaiting wakeLock.request() first can burn the gesture on iOS.
     videoWanted = true;
-    playVideo();
+    playVideo({ force: true });
     if (!sentinel || sentinel.released) {
       acquire();
     }
@@ -297,10 +467,42 @@ export function createWakeLockController({
 
   const onHeartbeat = () => {
     if (disposed || !active || !isDocumentVisible(doc)) return;
+
     if (videoWanted) {
       const el = video || ensureVideo();
-      if (el && el.paused) playVideo();
+      if (!el) {
+        /* nothing */
+      } else if (el.paused || el.ended) {
+        playVideo({ force: true });
+        stallTicks = 0;
+      } else {
+        const t = Number(el.currentTime);
+        if (
+          Number.isFinite(t) &&
+          lastVideoTime >= 0 &&
+          Math.abs(t - lastVideoTime) < 0.01
+        ) {
+          stallTicks += 1;
+          if (stallTicks >= STALL_TICKS) {
+            // Playhead frozen while "playing" — classic iOS NoSleep failure.
+            try {
+              el.currentTime = 0;
+            } catch {
+              /* ignore */
+            }
+            playVideo({ force: true });
+            if (stallTicks >= STALL_TICKS + 1) {
+              ensureVideo({ recreate: true });
+              playVideo({ force: true });
+            }
+          }
+        } else {
+          stallTicks = 0;
+        }
+        if (Number.isFinite(t)) lastVideoTime = t;
+      }
     }
+
     if (!sentinel || sentinel.released) acquire();
   };
 
@@ -335,6 +537,8 @@ export function createWakeLockController({
       heartbeatId = win.setInterval(onHeartbeat, heartbeatMs);
     }
 
+    // Mount video early (still needs gesture to actually play on iOS).
+    ensureVideo();
     // Opportunistic native acquire (may need a later gesture on Safari).
     acquire();
   };
@@ -370,8 +574,11 @@ export function createWakeLockController({
     release,
     dispose,
     playVideo,
+    ensureVideo,
     hasLock: () => Boolean(sentinel && !sentinel.released),
     hasVideo: () => Boolean(video && !video.paused),
+    getVideo: () => video,
+    getVideoEpoch: () => videoEpoch,
   };
 }
 
