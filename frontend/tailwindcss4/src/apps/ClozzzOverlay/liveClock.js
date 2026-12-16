@@ -28,6 +28,102 @@ export function stampLive(snap) {
   return { ...snap, _receivedAtMs: Date.now() };
 }
 
+/**
+ * Phase identity for smooth remote display — changes on real transitions
+ * (status / segment / start stamps / pause hold), not on every poll skew.
+ *
+ * @param {object | null | undefined} live
+ * @param {{ isCountdown?: boolean, isPaused?: boolean }} [flags]
+ */
+export function livePhaseKey(live, flags = {}) {
+  if (!live) return "none";
+  const status = String(live.status || "");
+  const paused = Boolean(flags.isPaused) || status === "paused";
+  const breakHeld =
+    status === "break" && live.breakStartedAtMs == null;
+  return [
+    status,
+    live.segmentIndex ?? "",
+    live.segmentStartedAtMs ?? "",
+    live.breakStartedAtMs ?? "",
+    live.countdownStartedAtMs ?? "",
+    paused || breakHeld ? "held" : "tick",
+    paused || breakHeld
+      ? live.pausedRemainingMs ?? live.breakPausedRemainingMs ?? ""
+      : "",
+  ].join(":");
+}
+
+/**
+ * UI-first remaining clock for `/clozzz-remote`.
+ * Anchors once per phase, advances on wall clock, ignores sub-second poll
+ * skew, and only re-snaps when drift exceeds `snapThresholdMs` (skip/seek)
+ * or the phase identity changes.
+ *
+ * @param {{ snapThresholdMs?: number }} [opts]
+ */
+export function createSmoothRemainingClock({ snapThresholdMs = 1500 } = {}) {
+  let phaseKey = null;
+  let anchorRem = 0;
+  let anchorAt = 0;
+  let frozen = false;
+  let frozenRem = 0;
+
+  return {
+    /**
+     * @param {{
+     *   phaseKey: string,
+     *   derivedRemainingMs: number,
+     *   nowMs?: number,
+     *   paused?: boolean,
+     * }} sample
+     * @returns {number}
+     */
+    sample({
+      phaseKey: key,
+      derivedRemainingMs,
+      nowMs = Date.now(),
+      paused = false,
+    }) {
+      const derived = Math.max(0, Number(derivedRemainingMs) || 0);
+
+      if (paused) {
+        if (!frozen || key !== phaseKey) {
+          frozen = true;
+          phaseKey = key;
+          frozenRem = derived;
+          return frozenRem;
+        }
+        if (Math.abs(derived - frozenRem) > snapThresholdMs) {
+          frozenRem = derived;
+        }
+        return frozenRem;
+      }
+
+      if (frozen || key !== phaseKey) {
+        frozen = false;
+        phaseKey = key;
+        anchorRem = derived;
+        anchorAt = nowMs;
+        return anchorRem;
+      }
+
+      const local = Math.max(0, anchorRem - (nowMs - anchorAt));
+      if (Math.abs(derived - local) > snapThresholdMs) {
+        anchorRem = derived;
+        anchorAt = nowMs;
+        return anchorRem;
+      }
+      return local;
+    },
+
+    /** @returns {{ phaseKey: string | null, frozen: boolean }} */
+    state() {
+      return { phaseKey, frozen };
+    },
+  };
+}
+
 /** Timer urgency band from remaining fraction of the segment. */
 export function timerBand(progress, remainingSec, done) {
   if (done) return "done";

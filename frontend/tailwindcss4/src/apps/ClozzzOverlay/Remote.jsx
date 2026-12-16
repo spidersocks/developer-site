@@ -11,8 +11,10 @@ import {
 import { DEFAULT_CUE_VOLUME } from "./ambientMusic.js";
 import { unlockAllAudio, useAudioUnlockGesture } from "./audioUnlock.js";
 import {
+  createSmoothRemainingClock,
   formatClock,
   formatClockPad,
+  livePhaseKey,
   remainingFromLive,
   stampLive,
   timerBand,
@@ -316,11 +318,17 @@ function RemoteAudio({ live, session, enabled }) {
 
 /**
  * Large distance-readable live monitor shown while a routine is actively
- * playing (running / break / paused / countdown). Ticks locally at 10Hz so
- * parent buttons/sliders do not re-render on each clock tick.
+ * playing (running / break / paused / countdown).
+ *
+ * UI-first clock: ticks locally from a phase anchor so ~400ms studio polls
+ * cannot jitter the painted second. Re-snaps only on phase change or >1.5s drift.
  */
 function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible }) {
   const [now, setNow] = useState(() => Date.now());
+  const smoothRef = useRef(null);
+  if (!smoothRef.current) smoothRef.current = createSmoothRemainingClock();
+
+  const phaseKey = livePhaseKey(live, { isCountdown, isPaused });
   const activelyTicking =
     !isPaused &&
     (isCountdown ||
@@ -330,7 +338,9 @@ function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible
   useEffect(() => {
     setNow(Date.now());
     if (!activelyTicking) return undefined;
-    const id = window.setInterval(() => setNow(Date.now()), 100);
+    // Depend on phase identity — not the whole live object — so polls do not
+    // tear down / restart the interval (that was a visible jitter source).
+    const id = window.setInterval(() => setNow(Date.now()), 250);
     const onVisible = () => {
       if (document.visibilityState === "visible") setNow(Date.now());
     };
@@ -339,7 +349,7 @@ function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [activelyTicking, live]);
+  }, [activelyTicking, phaseKey]);
 
   const derived = remainingFromLive(live, now, routine);
   const segments = live?.segments?.length
@@ -362,7 +372,12 @@ function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible
       : derived.durationMs ||
         (current?.durationSec || live?.segmentDurationSec || 0) * 1000;
 
-  const remainingMs = Math.max(0, Number(derived.remainingMs) || 0);
+  const remainingMs = smoothRef.current.sample({
+    phaseKey,
+    derivedRemainingMs: Number(derived.remainingMs) || 0,
+    nowMs: now,
+    paused,
+  });
   const remainingSec = remainingMs / 1000;
   const remainingFrac =
     !derived.done && durationMs > 0

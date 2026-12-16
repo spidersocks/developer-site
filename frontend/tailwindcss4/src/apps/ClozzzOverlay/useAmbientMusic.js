@@ -21,6 +21,8 @@ import {
  * the Mixkit cue window.
  *
  * Shared by OBS `/clozzz-overlay` and phone `/clozzz-remote` (earpiece).
+ * Ambient keeps playing through live Pause / break-held — SEAN pauses to read
+ * chat; silence felt wrong. Mixkit timer cues still freeze with the timer.
  *
  * @param {object | null} live
  * @param {number} remainingSec  Exercise/break remaining (Infinity when N/A).
@@ -76,6 +78,7 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
         ? true
         : Boolean(live.timerSoundsEnabled);
     const rem = Number(remainingSec);
+    // Duck under cues only while the timer is actually ticking (not paused).
     const inCueWindow =
       timerSounds &&
       !muted &&
@@ -120,13 +123,11 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
       }
     }
 
-    if (wanted && livePaused) {
-      // Pause first so setActive cannot blip a start; resumeTransport on unpause.
-      player.pause();
-      player.setActive(true);
-    } else if (wanted) {
+    // Keep ambient rolling through Pause / break-held (wanted includes paused).
+    if (wanted) {
       player.setActive(true);
       if (player.isTransportPaused()) {
+        // Recover from any prior pause-transport path (older builds).
         player.resumeTransport();
       } else {
         player.resume();

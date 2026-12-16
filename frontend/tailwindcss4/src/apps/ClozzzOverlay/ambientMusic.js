@@ -166,7 +166,8 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
   let volume = sliderToMusicGain(DEFAULT_CUE_VOLUME);
   let duck = 1;
   let playing = false;
-  /** Transport paused (routine/break pause) — keep playlist + buffer offset. */
+  /** Transport paused (legacy API) — keep playlist + buffer offset.
+   * Live Pause no longer uses this for ambient (music keeps playing). */
   let transportPaused = false;
   /** Seconds into currentBuf when transport paused. */
   let pausedOffset = 0;
