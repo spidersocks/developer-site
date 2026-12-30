@@ -18,6 +18,9 @@ import { unlockAllAudio } from "./audioUnlock.js";
  * - Do not trust `loop` alone — `ended` / stall / pause restarts.
  * - Recreate the element after hide→show (iOS often needs a fresh play()).
  * - Fast heartbeat + playhead watchdog while hands-free.
+ * - Stay armed for the whole remote session while the page is visible — not
+ *   only countdown / live ticking. Countdown→logo-wait starts ambient music,
+ *   which can pause the muted keep-awake video; restart it without unmuting.
  *
  * Real iOS limits (cannot be patched around):
  * - Lock is released whenever the page is hidden (home screen, app switch,
@@ -70,6 +73,28 @@ function isDocumentVisible(doc) {
   return !doc || !doc.visibilityState || doc.visibilityState === "visible";
 }
 
+/** @type {{ playVideo: Function, acquire: Function } | null} */
+let activeKeepAwake = null;
+
+/**
+ * Re-arm keep-awake after a live phase change or music start.
+ * Safe to call when no controller is mounted.
+ */
+export function nudgeKeepAwake() {
+  if (!activeKeepAwake) return;
+  try {
+    activeKeepAwake.playVideo({ force: true });
+  } catch {
+    /* ignore */
+  }
+  try {
+    activeKeepAwake.acquire();
+  } catch {
+    /* ignore */
+  }
+  unlockAllAudio();
+}
+
 /**
  * Imperative keep-awake controller — isolated for deterministic testing.
  */
@@ -92,6 +117,8 @@ export function createWakeLockController({
   let lastVideoTime = -1;
   let stallTicks = 0;
   let videoEpoch = 0;
+  let playRetryId = null;
+  let playRetryLeft = 0;
   /** @type {Array<() => void>} */
   let videoListeners = [];
 
@@ -289,18 +316,52 @@ export function createWakeLockController({
       if (p && typeof p.then === "function") {
         p.then(() => {
           stallTicks = 0;
+          clearPlayRetry();
           // Muted video start can interrupt iOS Web Audio — resume immediately.
           unlockAllAudio();
         }).catch(() => {
-          // Need a fresh user gesture on many Safari / standalone builds.
+          // Music start / phase change often pauses the video; iOS then
+          // rejects play() without a gesture. Keep retrying while visible.
+          armPlayRetry();
         });
       } else {
         unlockAllAudio();
       }
       return true;
     } catch {
+      armPlayRetry();
       return false;
     }
+  };
+
+  const clearPlayRetry = () => {
+    if (playRetryId != null && win && typeof win.clearInterval === "function") {
+      win.clearInterval(playRetryId);
+    }
+    playRetryId = null;
+    playRetryLeft = 0;
+  };
+
+  const armPlayRetry = () => {
+    if (disposed || !active || !videoWanted) return;
+    if (!win || typeof win.setInterval !== "function") return;
+    playRetryLeft = Math.max(playRetryLeft, 20);
+    if (playRetryId != null) return;
+    playRetryId = win.setInterval(() => {
+      if (disposed || !active || !videoWanted || !isDocumentVisible(doc)) {
+        clearPlayRetry();
+        return;
+      }
+      playRetryLeft -= 1;
+      if (video && !video.paused && !video.ended) {
+        clearPlayRetry();
+        unlockAllAudio();
+        return;
+      }
+      playVideo({ force: true });
+      acquire();
+      if (playRetryLeft <= 0) clearPlayRetry();
+    }, 750);
   };
 
   const pauseVideo = () => {
@@ -560,6 +621,7 @@ export function createWakeLockController({
     ensureVideo();
     // Opportunistic native acquire (may need a later gesture on Safari).
     acquire();
+    activeKeepAwake = api;
   };
 
   const dispose = () => {
@@ -572,6 +634,7 @@ export function createWakeLockController({
       win.clearInterval(heartbeatId);
       heartbeatId = null;
     }
+    clearPlayRetry();
     if (doc && typeof doc.removeEventListener === "function") {
       doc.removeEventListener("visibilitychange", onVisibilityChange);
       doc.removeEventListener("pointerdown", onUserGesture, { capture: true });
@@ -585,25 +648,33 @@ export function createWakeLockController({
     }
     release();
     removeVideo();
+    if (activeKeepAwake === api) activeKeepAwake = null;
   };
 
-  return {
+  const api = {
     start,
     acquire,
     release,
     dispose,
     playVideo,
     ensureVideo,
+    nudge: () => {
+      playVideo({ force: true });
+      acquire();
+      unlockAllAudio();
+    },
     hasLock: () => Boolean(sentinel && !sentinel.released),
     hasVideo: () => Boolean(video && !video.paused),
     getVideo: () => video,
     getVideoEpoch: () => videoEpoch,
   };
+  return api;
 }
 
 /**
  * Hold screen keep-awake while `enabled` is true and the page is visible.
  * Uses Wake Lock when present and always arms the silent-video fallback.
+ * `enabled` should stay true for the whole remote session unless powered off.
  */
 export function useWakeLock(enabled = true) {
   useEffect(() => {

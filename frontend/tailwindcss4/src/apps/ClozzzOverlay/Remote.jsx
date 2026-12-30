@@ -22,7 +22,7 @@ import {
 } from "./liveClock.js";
 import { useSegmentEndCue } from "./segmentEndCue.js";
 import { useAmbientMusic } from "./useAmbientMusic.js";
-import { useWakeLock } from "./useWakeLock.js";
+import { nudgeKeepAwake, useWakeLock } from "./useWakeLock.js";
 
 /** Match OBS overlay cadence — peer remotes should converge within ~0.5–1s. */
 const POLL_MS = 400;
@@ -559,8 +559,21 @@ export default function Remote({
   sessionKeyRef.current = sessionKey;
   liveRef.current = live;
 
-  // Keep screen awake on iOS Safari / PWA while remote is open and active.
+  // Keep screen awake for the whole open remote session (countdown, logo wait,
+  // exercises, pause, breaks, done/idle) unless the overlay is powered off.
   useWakeLock(!poweredOff);
+  useEffect(() => {
+    if (poweredOff) return undefined;
+    nudgeKeepAwake();
+    return undefined;
+  }, [
+    poweredOff,
+    live?.status,
+    live?.introConsumed,
+    live?.segmentIndex,
+    live?.segmentStartedAtMs,
+    live?.breakStartedAtMs,
+  ]);
 
   const channelIds = useMemo(() => routines.map((r) => r.id), [routines]);
   const channelIndex = channelIds.indexOf(sessionKey);

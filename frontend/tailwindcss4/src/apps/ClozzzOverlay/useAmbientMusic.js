@@ -8,6 +8,7 @@ import {
   sliderToMusicGain,
 } from "./ambientMusic.js";
 import { unlockAllAudio } from "./audioUnlock.js";
+import { nudgeKeepAwake } from "./useWakeLock.js";
 import {
   CUE_SCHEDULE_AHEAD_SEC,
   SEGMENT_END_CUE_SEC,
@@ -36,6 +37,7 @@ import {
  */
 export function useAmbientMusic(live, remainingSec, session, phase = {}) {
   const playerRef = useRef(null);
+  const musicWasWantedRef = useRef(false);
 
   useEffect(() => {
     const player = createAmbientPlaylist();
@@ -52,6 +54,7 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
 
     if (!live) {
       player.setActive(false);
+      musicWasWantedRef.current = false;
       return;
     }
 
@@ -137,6 +140,9 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
       } else {
         player.resume();
       }
+      // Music starts at countdown end — iOS may pause keep-awake video then.
+      if (!musicWasWantedRef.current) nudgeKeepAwake();
+      musicWasWantedRef.current = true;
     } else if (
       !(
         musicOn &&
@@ -150,6 +156,7 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
     ) {
       // Keep a soon-to-fire countdown-end schedule armed; otherwise stop.
       player.setActive(false);
+      musicWasWantedRef.current = false;
     }
   }, [
     live,
