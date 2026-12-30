@@ -50,6 +50,11 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
     const player = playerRef.current;
     if (!player) return;
 
+    if (!live) {
+      player.setActive(false);
+      return;
+    }
+
     const musicOn =
       live?.musicEnabled !== undefined
         ? Boolean(live.musicEnabled)
@@ -147,6 +152,7 @@ export function useAmbientMusic(live, remainingSec, session, phase = {}) {
       player.setActive(false);
     }
   }, [
+    live,
     live?.status,
     live?.introConsumed,
     live?.breakStartedAtMs,

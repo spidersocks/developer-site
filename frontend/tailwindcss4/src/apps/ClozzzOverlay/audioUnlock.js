@@ -8,9 +8,12 @@ import { useEffect } from "react";
  * Also resumes on visibilitychange/pageshow — when Auto-Lock dims the phone,
  * WebKit suspends AudioContext; earpiece cues stay silent until resume.
  *
- * CSS-62: also attach per-context `statechange` listeners and a short
- * heartbeat while the remote is live, so Bluetooth route flaps / brief
- * interruptions do not leave cues/music suspended until the next tap.
+ * Shared AudioContext: iOS is flaky with multiple contexts (cue + ambient).
+ * One graph, refcounted, kept warm across remote-audio toggle remounts.
+ *
+ * navigator.audioSession.type = "playback" so Web Audio is treated as media
+ * (audible with the Ring/Silent switch, less likely to drop when the muted
+ * keep-awake <video> starts).
  */
 
 /** @type {Set<AudioContext>} */
@@ -18,6 +21,28 @@ const contexts = new Set();
 
 /** @type {WeakMap<AudioContext, () => void>} */
 const stateUnsubs = new WeakMap();
+
+/** @type {AudioContext | null} */
+let sharedCtx = null;
+let sharedRefs = 0;
+/** @type {AudioNode | null} */
+let sharedKeepAlive = null;
+
+/**
+ * Tell iOS this page plays media, not ambient UI clicks.
+ * Safe to call repeatedly.
+ */
+export function enablePlaybackAudioSession() {
+  try {
+    const session =
+      typeof navigator !== "undefined" ? navigator.audioSession : null;
+    if (session && session.type !== "playback") {
+      session.type = "playback";
+    }
+  } catch {
+    /* unsupported */
+  }
+}
 
 /**
  * Track an AudioContext so gesture unlock can resume it.
@@ -28,7 +53,6 @@ export function registerAudioContext(ctx) {
   if (!ctx) return () => {};
   contexts.add(ctx);
 
-  // Auto-resume when WebKit flips to suspended/interrupted without a hide.
   if (typeof ctx.addEventListener === "function") {
     const onState = () => {
       try {
@@ -59,12 +83,68 @@ export function registerAudioContext(ctx) {
   };
 }
 
+function startSharedKeepAlive(ctx) {
+  if (sharedKeepAlive) return;
+  try {
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    mute.connect(ctx.destination);
+    if (typeof ctx.createConstantSource === "function") {
+      const keep = ctx.createConstantSource();
+      keep.offset.value = 0;
+      keep.connect(mute);
+      keep.start();
+      sharedKeepAlive = keep;
+    } else {
+      const keep = ctx.createOscillator();
+      keep.frequency.value = 1;
+      keep.connect(mute);
+      keep.start();
+      sharedKeepAlive = keep;
+    }
+  } catch {
+    sharedKeepAlive = null;
+  }
+}
+
+/**
+ * Refcounted page-level AudioContext. Cue + ambient share one graph on iOS.
+ * @returns {AudioContext | null}
+ */
+export function acquireAudioContext() {
+  enablePlaybackAudioSession();
+  const AC =
+    typeof window !== "undefined"
+      ? window.AudioContext || window.webkitAudioContext
+      : null;
+  if (!AC) return null;
+  if (!sharedCtx || sharedCtx.state === "closed") {
+    sharedCtx = new AC();
+    registerAudioContext(sharedCtx);
+    startSharedKeepAlive(sharedCtx);
+  }
+  sharedRefs += 1;
+  if (sharedCtx.state === "suspended" || sharedCtx.state === "interrupted") {
+    sharedCtx.resume().catch(() => {});
+  }
+  return sharedCtx;
+}
+
+/**
+ * Drop a ref. Context stays open for the page so toggling remote audio off/on
+ * does not require a fresh iOS gesture.
+ */
+export function releaseAudioContext(ctx) {
+  if (!ctx || ctx !== sharedCtx) return;
+  sharedRefs = Math.max(0, sharedRefs - 1);
+}
+
 /** Resume every registered context (safe to call outside a gesture too). */
 export function unlockAllAudio() {
+  enablePlaybackAudioSession();
   for (const ctx of contexts) {
     try {
       if (!ctx) continue;
-      // "interrupted" appears on some WebKit builds after lock / route change.
       if (ctx.state === "suspended" || ctx.state === "interrupted") {
         ctx.resume().catch(() => {});
       }
@@ -77,7 +157,6 @@ export function unlockAllAudio() {
 /**
  * Capture-phase gesture listeners that resume suspended AudioContexts,
  * plus visibility/pageshow resume after Auto-Lock or PWA backgrounding.
- * Mirrors wake-lock gesture retry so one tap unlocks both screen + audio.
  *
  * @param {boolean} [enabled=true]
  * @param {{ heartbeatMs?: number }} [opts]
@@ -88,6 +167,8 @@ export function useAudioUnlockGesture(enabled = true, opts = {}) {
 
   useEffect(() => {
     if (!enabled || typeof document === "undefined") return undefined;
+
+    enablePlaybackAudioSession();
 
     const onGesture = () => {
       unlockAllAudio();
@@ -108,7 +189,6 @@ export function useAudioUnlockGesture(enabled = true, opts = {}) {
       window.addEventListener("pageshow", onPageShow);
     }
 
-    // Opportunistic resume if a prior unlock already primed the page.
     unlockAllAudio();
 
     let beatId = null;

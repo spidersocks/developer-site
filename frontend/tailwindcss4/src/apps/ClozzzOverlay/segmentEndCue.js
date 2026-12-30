@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
 import { DEFAULT_CUE_VOLUME, sliderToCueGain } from "./ambientMusic.js";
-import { registerAudioContext, unlockAllAudio } from "./audioUnlock.js";
+import {
+  acquireAudioContext,
+  releaseAudioContext,
+  unlockAllAudio,
+} from "./audioUnlock.js";
 
 // Mixkit “Simple countdown” (922, Mixkit License) — original file, natural 1×.
 // Cache-bust for OBS CEF after asset swaps.
@@ -85,9 +89,8 @@ export function useSegmentEndCue(live, remainingSec) {
 
   useEffect(() => {
     let cancelled = false;
-    let unregister = () => {};
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return undefined;
+    const ctx = acquireAudioContext();
+    if (!ctx) return undefined;
 
     if (
       typeof document !== "undefined" &&
@@ -102,35 +105,12 @@ export function useSegmentEndCue(live, remainingSec) {
       document.head.appendChild(link);
     }
 
-    const ctx = new AC();
     const gain = ctx.createGain();
     gain.gain.value = sliderToCueGain(DEFAULT_CUE_VOLUME);
     gain.connect(ctx.destination);
     ctxRef.current = ctx;
     gainRef.current = gain;
-    unregister = registerAudioContext(ctx);
-
-    // Continuous silent graph so OBS CEF does not suspend between segments.
-    try {
-      const mute = ctx.createGain();
-      mute.gain.value = 0;
-      mute.connect(ctx.destination);
-      if (typeof ctx.createConstantSource === "function") {
-        const keep = ctx.createConstantSource();
-        keep.offset.value = 0;
-        keep.connect(mute);
-        keep.start();
-        keepAliveRef.current = keep;
-      } else {
-        const keep = ctx.createOscillator();
-        keep.frequency.value = 1;
-        keep.connect(mute);
-        keep.start();
-        keepAliveRef.current = keep;
-      }
-    } catch {
-      keepAliveRef.current = null;
-    }
+    keepAliveRef.current = null;
 
     (async () => {
       try {
@@ -154,7 +134,6 @@ export function useSegmentEndCue(live, remainingSec) {
     return () => {
       cancelled = true;
       readyRef.current = false;
-      unregister();
       try {
         sourceRef.current?.stop();
       } catch {
@@ -162,16 +141,11 @@ export function useSegmentEndCue(live, remainingSec) {
       }
       sourceRef.current = null;
       try {
-        keepAliveRef.current?.stop();
+        gain.disconnect();
       } catch {
         /* ignore */
       }
-      keepAliveRef.current = null;
-      try {
-        ctx.close();
-      } catch {
-        /* ignore */
-      }
+      releaseAudioContext(ctx);
       ctxRef.current = null;
       bufferRef.current = null;
       gainRef.current = null;
@@ -194,6 +168,19 @@ export function useSegmentEndCue(live, remainingSec) {
     const buffer = bufferRef.current;
     const gain = gainRef.current;
     if (!ctx || !buffer || !gain || !readyRef.current) return;
+
+    if (!live) {
+      try {
+        sourceRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+      sourceRef.current = null;
+      carryingRef.current = false;
+      armedKeyRef.current = null;
+      pausedOffsetRef.current = null;
+      return;
+    }
 
     const status = live?.status;
     const muted = Boolean(live?.cueMuted);
@@ -382,6 +369,7 @@ export function useSegmentEndCue(live, remainingSec) {
     }
   }, [
     remainingSec,
+    live,
     live?.status,
     live?.segmentIndex,
     live?.segmentStartedAtMs,

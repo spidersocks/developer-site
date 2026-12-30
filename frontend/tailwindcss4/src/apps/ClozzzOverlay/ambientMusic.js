@@ -16,7 +16,10 @@ import {
   MUSIC_SCOPE_SESSION,
   normalizeMusicScope,
 } from "./routines.js";
-import { registerAudioContext } from "./audioUnlock.js";
+import {
+  acquireAudioContext,
+  releaseAudioContext,
+} from "./audioUnlock.js";
 
 /** @deprecated Scope UI removed; playback always uses countdown-end start. */
 export { MUSIC_SCOPE_ROUTINE, MUSIC_SCOPE_SESSION, normalizeMusicScope };
@@ -149,8 +152,6 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
   let ctx = null;
   /** @type {GainNode | null} */
   let gain = null;
-  /** @type {AudioNode | null} */
-  let keepAlive = null;
   /** @type {Map<string, AudioBuffer | Promise<AudioBuffer>>} */
   const cache = new Map();
 
@@ -181,41 +182,14 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
   let warmPromise = null;
   /** Generation token so stale decode/start callbacks no-op. */
   let gen = 0;
-  /** @type {(() => void) | null} */
-  let unregisterCtx = null;
-
   const ensureGraph = () => {
     if (disposed) return null;
     if (ctx && gain) return ctx;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    ctx = new AC();
+    ctx = acquireAudioContext();
+    if (!ctx) return null;
     gain = ctx.createGain();
     gain.gain.value = Math.max(0, Math.min(1, volume * duck));
     gain.connect(ctx.destination);
-    unregisterCtx = registerAudioContext(ctx);
-
-    // Silent keep-alive so OBS CEF does not suspend between starts.
-    try {
-      const mute = ctx.createGain();
-      mute.gain.value = 0;
-      mute.connect(ctx.destination);
-      if (typeof ctx.createConstantSource === "function") {
-        const keep = ctx.createConstantSource();
-        keep.offset.value = 0;
-        keep.connect(mute);
-        keep.start();
-        keepAlive = keep;
-      } else {
-        const keep = ctx.createOscillator();
-        keep.frequency.value = 1;
-        keep.connect(mute);
-        keep.start();
-        keepAlive = keep;
-      }
-    } catch {
-      keepAlive = null;
-    }
     return ctx;
   };
 
@@ -470,22 +444,20 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
       return;
     }
 
-    // Future-armed for roughly the same instant — keep it.
-    if (
-      playing &&
-      source &&
-      startAtCtx > audio.currentTime &&
-      Number.isFinite(atCtxTime) &&
-      Math.abs(startAtCtx - atCtxTime) < 0.05
-    ) {
-      return;
-    }
-
-    // Future-armed but caller wants "now" (skip countdown) — cancel & restart.
+    // Future-armed — keep unless skip/seek moved the start by >250ms.
+    // Poll-skew jitter on the remote used to restart this every ~400ms.
     if (playing && source && startAtCtx > audio.currentTime + 0.02) {
       const wantNow =
         !Number.isFinite(atCtxTime) || atCtxTime <= audio.currentTime + 0.02;
       if (wantNow) {
+        stopAll();
+        wanted = true;
+      } else if (
+        Number.isFinite(atCtxTime) &&
+        Math.abs(startAtCtx - atCtxTime) < 0.25
+      ) {
+        return;
+      } else {
         stopAll();
         wanted = true;
       }
@@ -627,6 +599,8 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
         return;
       }
       if (!playing || !source) {
+        // Handoff already armed the next BufferSource — do not start a third.
+        if (pendingSource) return;
         if (!playing && !currentBuf) {
           // Fresh start: reshuffle only when fully stopped.
           playlist = shuffleTracks(tracks);
@@ -677,7 +651,10 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
       if (disposed || !wanted || transportPaused) return;
       const audio = ensureGraph();
       if (!audio) return;
-      if (audio.state === "suspended") audio.resume().catch(() => {});
+      if (audio.state === "suspended" || audio.state === "interrupted") {
+        audio.resume().catch(() => {});
+      }
+      if (pendingSource) return;
       if (!playing || !source) scheduleStart(audio.currentTime);
     },
 
@@ -686,22 +663,11 @@ export function createAmbientPlaylist({ tracks = AMBIENT_TRACKS } = {}) {
       wanted = false;
       stopAll();
       try {
-        unregisterCtx?.();
+        gain?.disconnect();
       } catch {
         /* ignore */
       }
-      unregisterCtx = null;
-      try {
-        keepAlive?.stop();
-      } catch {
-        /* ignore */
-      }
-      keepAlive = null;
-      try {
-        ctx?.close();
-      } catch {
-        /* ignore */
-      }
+      if (ctx) releaseAudioContext(ctx);
       ctx = null;
       gain = null;
       cache.clear();

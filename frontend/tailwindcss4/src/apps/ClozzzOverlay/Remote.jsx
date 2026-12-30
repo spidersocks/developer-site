@@ -15,6 +15,7 @@ import {
   formatClock,
   formatClockPad,
   livePhaseKey,
+  msUntilNextPaintedSecond,
   remainingFromLive,
   stampLive,
   timerBand,
@@ -327,6 +328,8 @@ function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible
   const [now, setNow] = useState(() => Date.now());
   const smoothRef = useRef(null);
   if (!smoothRef.current) smoothRef.current = createSmoothRemainingClock();
+  const liveRef = useRef(live);
+  liveRef.current = live;
 
   const phaseKey = livePhaseKey(live, { isCountdown, isPaused });
   const activelyTicking =
@@ -336,22 +339,44 @@ function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible
       (live?.status === "break" && live?.breakStartedAtMs != null));
 
   useEffect(() => {
-    setNow(Date.now());
-    if (!activelyTicking) return undefined;
-    // Depend on phase identity — not the whole live object — so polls do not
-    // tear down / restart the interval (that was a visible jitter source).
-    const id = window.setInterval(() => setNow(Date.now()), 250);
+    let timer = 0;
+    let cancelled = false;
+
+    const paint = () => {
+      if (cancelled) return;
+      window.clearTimeout(timer);
+      const nowMs = Date.now();
+      setNow(nowMs);
+      if (!activelyTicking) return;
+      const snap = liveRef.current;
+      const derivedNow = remainingFromLive(snap, nowMs, routine);
+      const key = livePhaseKey(snap, { isCountdown, isPaused });
+      const rem = smoothRef.current.sample({
+        phaseKey: key,
+        derivedRemainingMs: Number(derivedNow.remainingMs) || 0,
+        nowMs,
+        paused: Boolean(isPaused || derivedNow.paused),
+      });
+      timer = window.setTimeout(paint, msUntilNextPaintedSecond(rem));
+    };
+
+    paint();
     const onVisible = () => {
-      if (document.visibilityState === "visible") setNow(Date.now());
+      if (document.visibilityState === "visible") paint();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.clearInterval(id);
+      cancelled = true;
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [activelyTicking, phaseKey]);
+  }, [activelyTicking, phaseKey, routine, isCountdown, isPaused]);
 
-  const derived = remainingFromLive(live, now, routine);
+  // Fresh wall clock on every render so a 400ms poll cannot rewind the paint
+  // to a stale second-boundary `now`. `now` still forces the second-boundary
+  // re-render scheduled by the effect above.
+  const clockNow = Math.max(now, Date.now());
+  const derived = remainingFromLive(live, clockNow, routine);
   const segments = live?.segments?.length
     ? live.segments
     : routine?.segments || [];
@@ -375,7 +400,7 @@ function RemoteLiveMonitor({ live, routine, isCountdown, isPaused, chromeVisible
   const remainingMs = smoothRef.current.sample({
     phaseKey,
     derivedRemainingMs: Number(derived.remainingMs) || 0,
-    nowMs: now,
+    nowMs: clockNow,
     paused,
   });
   const remainingSec = remainingMs / 1000;
@@ -1670,11 +1695,11 @@ export default function Remote({
       onTouchCancel={onTouchEnd}
       onTouchEnd={onTouchEnd}
     >
-      {!poweredOff && remoteAudioOn ? (
+      {!poweredOff ? (
         <RemoteAudio
           live={audioLive}
           session={audioSession}
-          enabled={Boolean(audioLive)}
+          enabled={remoteAudioOn && Boolean(audioLive)}
         />
       ) : null}
       <div className="clozzz-remote__power-wrap">

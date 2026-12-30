@@ -41,17 +41,36 @@ export function livePhaseKey(live, flags = {}) {
   const paused = Boolean(flags.isPaused) || status === "paused";
   const breakHeld =
     status === "break" && live.breakStartedAtMs == null;
+  const stamp = (v) =>
+    v == null || v === "" ? "" : String(Number(v) || v);
   return [
     status,
     live.segmentIndex ?? "",
-    live.segmentStartedAtMs ?? "",
-    live.breakStartedAtMs ?? "",
-    live.countdownStartedAtMs ?? "",
+    stamp(live.segmentStartedAtMs),
+    stamp(live.breakStartedAtMs),
+    stamp(live.countdownStartedAtMs),
     paused || breakHeld ? "held" : "tick",
     paused || breakHeld
       ? live.pausedRemainingMs ?? live.breakPausedRemainingMs ?? ""
       : "",
   ].join(":");
+}
+
+/**
+ * Milliseconds until `Math.ceil(remainingMs/1000)` drops by one.
+ * Used so the remote paints on real second boundaries instead of a 250ms poll.
+ *
+ * @param {number} remainingMs
+ * @returns {number}
+ */
+export function msUntilNextPaintedSecond(remainingMs) {
+  const rem = Math.max(0, Number(remainingMs) || 0);
+  if (rem <= 0) return 1000;
+  const painted = Math.ceil(rem / 1000);
+  const boundary = Math.max(0, (painted - 1) * 1000);
+  const wait = rem - boundary;
+  if (wait <= 0.5) return 1000;
+  return Math.max(16, wait);
 }
 
 /**
@@ -109,6 +128,8 @@ export function createSmoothRemainingClock({ snapThresholdMs = 1500 } = {}) {
       }
 
       const local = Math.max(0, anchorRem - (nowMs - anchorAt));
+      // Never let poll latency yank the painted clock backward/forward
+      // unless the jump is a real skip / seek.
       if (Math.abs(derived - local) > snapThresholdMs) {
         anchorRem = derived;
         anchorAt = nowMs;

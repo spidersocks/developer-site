@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { unlockAllAudio } from "./audioUnlock.js";
 
 /**
  * Screen keep-awake for /clozzz-remote (iOS Safari / Add to Home Screen).
@@ -271,6 +272,10 @@ export function createWakeLockController({
       } catch {
         /* ignore */
       }
+      if (!force && !el.paused && !el.ended) {
+        unlockAllAudio();
+        return true;
+      }
       if (force) {
         try {
           if (el.ended || (Number.isFinite(el.duration) && el.currentTime >= el.duration - 0.05)) {
@@ -284,9 +289,13 @@ export function createWakeLockController({
       if (p && typeof p.then === "function") {
         p.then(() => {
           stallTicks = 0;
+          // Muted video start can interrupt iOS Web Audio — resume immediately.
+          unlockAllAudio();
         }).catch(() => {
           // Need a fresh user gesture on many Safari / standalone builds.
         });
+      } else {
+        unlockAllAudio();
       }
       return true;
     } catch {
@@ -426,11 +435,16 @@ export function createWakeLockController({
 
   const onVisibilityChange = () => {
     if (isDocumentVisible(doc)) {
-      // Fresh element after hide — iOS often won't resume the old video.
       if (videoWanted) {
-        ensureVideo({ recreate: true });
         playVideo({ force: true });
+        const el = video;
+        if (el && el.paused) {
+          // iOS often won't resume the old element after hide.
+          ensureVideo({ recreate: true });
+          playVideo({ force: true });
+        }
       }
+      unlockAllAudio();
       acquire();
     } else {
       // Spec: browser already released the sentinel; mirror that locally and
@@ -443,9 +457,14 @@ export function createWakeLockController({
   const onPageShow = () => {
     if (isDocumentVisible(doc)) {
       if (videoWanted) {
-        ensureVideo({ recreate: true });
         playVideo({ force: true });
+        const el = video;
+        if (el && el.paused) {
+          ensureVideo({ recreate: true });
+          playVideo({ force: true });
+        }
       }
+      unlockAllAudio();
       acquire();
     }
   };
